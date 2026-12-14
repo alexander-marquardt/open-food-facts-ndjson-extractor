@@ -1,0 +1,14 @@
+# alexander-marquardt/open-food-facts-ndjson-extractor describes itself to agentops: it describes, it prescribes nothing.
+# The schema: agentops v3/docs/each-product-repo-describes-itself-in-agent-ops-yaml.md
+version: 1
+repo: alexander-marquardt/open-food-facts-ndjson-extractor
+# No `lanes`: agentops' v3/lanes.json is the one lane table.
+required_checks: [pytest]
+runner: github-hosted
+merge_method: optimistic-gate
+stable_branch: main
+deploys: []
+depends_on: []
+boot_check: null
+repo_lanes:
+  alexander-marquardt/open-food-facts-ndjson-extractor: lane:grocery
