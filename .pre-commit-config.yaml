@@ -1,0 +1,13 @@
+# The repo's hook set (issue #73): agentops' pick draws an issue of a repo only when its default branch carries one.
+# It runs the same suite as the `pytest` check in .github/workflows/tests.yml, before each push.
+repos:
+  - repo: local
+    hooks:
+      - id: pytest
+        name: pytest
+        entry: python -m pytest tests/ -q
+        language: python
+        additional_dependencies: [pytest]
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
