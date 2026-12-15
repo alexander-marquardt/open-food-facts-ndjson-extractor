@@ -4,7 +4,7 @@ Open Food Facts documents ``brands`` as a "comma separated list of brands". The
 extractor used to copy the whole string into ``brand`` as one value. A catalogue
 built that way had ``Alesto, Lidl`` as a single facet value, next to ``Lidl``
 and ``Freshona, Lidl``. The maintainer ruled that this is a parsing error in the
-extractor, not messy data (2026-12-14, elastic/prism-grocery#370). The rule:
+extractor, not messy data (ruled 2026-12-14). The rule:
 
 * split on commas, trim each piece, drop empty pieces, keep the order (the first
   brand is the product's main brand);
