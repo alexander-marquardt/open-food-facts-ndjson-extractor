@@ -136,7 +136,7 @@ PRICE_SOURCE_STAMP = "estimated_unit_model"
 TOP_LEVEL_FIELDS: Dict[str, Any] = {
     "id": str,
     "title": str,
-    "brand": str,
+    "brand": list,
     "description": str,
     "image_url": str,
     "price": float,
@@ -214,7 +214,9 @@ def _derived_value_violations(record: Mapping[str, Any]) -> List[str]:
         quantity=attrs.get("Quantity"),
         serving_size=attrs.get("Serving size"),
         labels_tags=label_tags,
-        brand=record.get("brand") or "",
+        # The extractor prices on the raw ``brands`` string, which the split
+        # list re-joins to a blank string exactly when it held no brand (#71).
+        brand=", ".join(record.get("brand") or []),
         config=config,
         title=record.get("title"),
     )
