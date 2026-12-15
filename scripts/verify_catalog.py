@@ -35,6 +35,12 @@ What it checks, per catalog:
   present in the catalog but not in the snapshot are reported — the offline half
   of "compare the indexed vocabulary against the pinned snapshot", checked
   against the file that will be indexed rather than after the fact.
+* **Brand values (#71), measured, not gated.** The number of distinct ``brand``
+  values and the number of those that carry a comma a legal-form join did not
+  produce (``Cento Fine Foods, Inc.`` is one brand; ``Alesto, Lidl`` is two left
+  unsplit). The second is the Efficiency-Metric, target 0. A catalogue built
+  before #76 holds ``brand`` as one string, so it is read as one value and its
+  commas are counted, and the run does not fail on them.
 
 What fails the run
 ------------------
@@ -96,6 +102,7 @@ from tolerance import Tolerance
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from off_demo_extract.brands import LEGAL_FORMS  # noqa: E402
 from off_demo_extract.taxonomy import (  # noqa: E402
     PATH_SEPARATOR,
     display_label,
@@ -137,6 +144,32 @@ def values_tolerance(
         "--allow-values-outside-snapshot-fraction",
         allow_values,
         allow_values_fraction,
+    )
+
+
+def _brand_values(raw: Any) -> List[str]:
+    """The brand values one record carries: a list from #76 on, a string before."""
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    return [value for value in raw if isinstance(value, str) and value.strip()]
+
+
+def _comma_outside_legal_form(value: str) -> bool:
+    """True if a comma in ``value`` is not a legal form joined onto its brand.
+
+    Re-derived from the value rather than by re-running ``split_brands``: every
+    piece after the first comma has to be a legal form, compared as the extractor
+    compares it (lowercased, dots and whitespace removed). Only the list of forms
+    is shared, because it is a definition, not the code under check.
+    """
+    head, *rest = value.split(",")
+    if not head.strip():
+        return bool(rest)
+    return any(
+        "".join(piece.replace(".", " ").split()).lower() not in LEGAL_FORMS
+        for piece in rest
     )
 
 
@@ -228,6 +261,7 @@ def verify(ndjson: Path, taxonomy_path: Path, lang: str) -> Dict[str, Any]:
     # values outside the snapshot" cannot be told apart from "no value was ever
     # looked at", and a fraction tolerance has nothing to be a fraction of.
     checked_values: Set[str] = set()
+    brand_values: Set[str] = set()
     depths: Dict[int, int] = defaultdict(int)
 
     try:
@@ -250,6 +284,7 @@ def verify(ndjson: Path, taxonomy_path: Path, lang: str) -> Dict[str, Any]:
                     f"{ndjson} line {number} is a {type(doc).__name__}, not a JSON object"
                 )
             ids[str(doc.get("id") or "")] += 1
+            brand_values.update(_brand_values(doc.get("brand")))
             path = doc.get("category_path") or []
             for value in doc.get("taxonomy_tags") or []:
                 checked_values.add(value)
@@ -324,6 +359,7 @@ def verify(ndjson: Path, taxonomy_path: Path, lang: str) -> Dict[str, Any]:
         seg: sorted(addr) for seg, addr in primary_addresses.items() if len(addr) > 1
     }
     multi_address = {seg: sorted(addr) for seg, addr in addresses.items() if len(addr) > 1}
+    brand_commas = sorted(v for v in brand_values if _comma_outside_legal_form(v))
     return {
         "ndjson": str(ndjson),
         "lang": lang,
@@ -369,6 +405,11 @@ def verify(ndjson: Path, taxonomy_path: Path, lang: str) -> Dict[str, Any]:
             off_vocabulary.items(), key=lambda kv: -kv[1]
         )[:MAX_EXAMPLES],
         "path_depth_histogram": {str(k): depths[k] for k in sorted(depths)},
+        # Measured, not gated (#71): a catalogue built before #76 holds ``brand``
+        # as one string and is still a valid catalogue until it is re-extracted.
+        "distinct_brand_values": len(brand_values),
+        "brand_values_with_comma_outside_legal_form": len(brand_commas),
+        "brand_comma_examples": brand_commas[:MAX_EXAMPLES],
     }
 
 
@@ -491,6 +532,9 @@ def summarise(result: Dict[str, Any]) -> str:
             f"snapshot ({result['value_instances_outside_pinned_snapshot']:,} instances) "
             f"| tolerance: {result['values_outside_snapshot_tolerance_source']}",
             duplicates,
+            f"  brands (measured, not gated): {result['distinct_brand_values']:,} distinct "
+            f"brand values, {result['brand_values_with_comma_outside_legal_form']:,} with a "
+            "comma outside a legal-form join (target 0)",
             "  => "
             + (
                 "FAILED: " + "; ".join(result["failure_reasons"])
