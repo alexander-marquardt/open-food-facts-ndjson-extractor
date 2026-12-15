@@ -16,7 +16,7 @@ This tool transforms raw, complex Open Food Facts data into a flattened, search-
 | :--- | :--- | :--- |
 | `id` | string | GTIN-13 barcode (padded). |
 | `title` | string | Product name (English). |
-| `brand` | string | Manufacturer or brand name. |
+| `brand` | list | The product's brands, one value per brand, in Open Food Facts order (the first is the main brand): its comma-separated `brands` split on commas, a lone company legal form (`Inc.`, `LLC`, `Ltd` ...) kept with the brand before it, casing kept as written. See [One value per brand](#one-value-per-brand). |
 | `description` | string | The product's own prose: its title, then the source text (`generic_name_<lang>`, else `ingredients_text_<lang>`), capped at 600 characters. **No attributes** — see [Why the description carries no attributes](#why-the-description-carries-no-attributes). |
 | `price` | float | Synthetic, deterministic price for e-commerce simulation. |
 | `currency` | string | Currency code (default: USD). |
@@ -108,7 +108,7 @@ The output is a clean, flat JSON object, ready to be indexed into a search engin
 {
   "id": "0008127000019",
   "title": "Extra virgin olive oil",
-  "brand": "Athena Imports",
+  "brand": ["Athena Imports"],
   "description": "Extra virgin olive oil. Extra virgin olive oil",
   "image_url": "https://images.openfoodfacts.org/images/products/000/812/700/0019/front_en.5.400.jpg",
   "price": 14.29,
@@ -202,6 +202,16 @@ The output is a clean, flat JSON object, ready to be indexed into a search engin
   "nova_group": "2"
 }
 ```
+
+### One value per brand
+
+Open Food Facts documents `brands` as a "comma separated list of brands". The extractor splits it into one `brand` value per brand (`src/off_demo_extract/brands.py`, #71), so `Alesto, Lidl` gives `["Alesto", "Lidl"]` and a facet counts `Lidl` once rather than as part of every combination it appears in.
+
+* Each piece is trimmed and empty pieces are dropped. The order is kept: the first value is the product's main brand.
+* A piece that is only a company legal form (`LEGAL_FORMS` in `brands.py`: `Inc.`, `LLC`, `Ltd`, `GmbH`, `S.A.`, `S.L.`, `Co.` and similar) stays with the piece before it, as written: `Cento, Cento Fine Foods, Inc.` gives `["Cento", "Cento Fine Foods, Inc."]` and `Divine Flavor, LLC` gives one brand.
+* Case and spelling are kept as written: `Lidl` and `lidl` are two values (PRISM handles casing).
+* Only a comma splits: `Belbake ( Lidl )` and `Deluxe Lidl` stay one value each.
+* The price model still reads the raw `brands` string, so no price changes.
 
 ### Multi-valued attributes
 
@@ -1128,6 +1138,7 @@ ecommerce-open-food-facts/
 ├── src/
 │   └── off_demo_extract/  # Python Package
 │       ├── extract.py     # Main extraction pipeline
+│       ├── brands.py      # OFF `brands` → one brand value per brand
 │       ├── taxonomy.py    # OFF taxonomy graph → hierarchical category_path
 │       ├── category_tags.py  # Curated aliases/drops + validation of product tags
 │       └── pricing.py     # Synthetic price model
@@ -1146,6 +1157,7 @@ ecommerce-open-food-facts/
 ├── builds/                # Per-build manifests, reports and verification notes
 ├── tests/
 │   ├── conftest.py        # Puts src/ on sys.path so tests import normally
+│   ├── test_brand_split.py             # One brand value per brand; legal form kept whole
 │   ├── test_business_signal_values.py  # margin / popularity derivation
 │   ├── test_canonical_parents.py       # Canonical parent map and its tie-break
 │   ├── test_category_addressing.py     # One primary address per category, prefix-closed union
