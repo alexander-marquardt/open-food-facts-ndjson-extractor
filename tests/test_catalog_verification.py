@@ -713,3 +713,75 @@ def test_json_file_matches_stdout(tmp_path, monkeypatch, capsys):
 
     assert status == 1
     assert json.loads(out_path.read_text(encoding="utf-8")) == json.loads(out)
+
+
+# --------------------------------------------------------------------------- #
+# brand values (#71 slice 2): reported, not gated
+# --------------------------------------------------------------------------- #
+# From #76 on, ``brand`` is a list, one value per brand. A comma inside a value is
+# expected only where a lone legal form joined back onto its brand ("Cento Fine
+# Foods, Inc."). Any other comma is a brand left unsplit: the Efficiency-Metric,
+# target 0. A catalogue built before #76 holds the whole string, so its stray
+# commas are counted and the run still passes: it is a measurement, not a gate.
+SPLIT_BRANDS: List[Any] = [["Lidl", "Alesto"], ["Lidl"], ["Cento Fine Foods, Inc."]]
+STRING_BRANDS: List[Any] = ["Alesto, Lidl", "Lidl", "Cento Fine Foods, Inc."]
+
+
+def with_brands(brands: List[Any]) -> List[Dict[str, Any]]:
+    return [{**record, "brand": brand} for record, brand in zip(CLEAN_RECORDS, brands)]
+
+
+def test_split_catalogue_reports_its_distinct_brands_and_no_stray_comma(
+    tmp_path, monkeypatch, capsys
+):
+    taxonomy = write_taxonomy(tmp_path)
+    catalog = write_catalog(tmp_path, with_brands(SPLIT_BRANDS))
+
+    status, out, err = run(monkeypatch, capsys, "--ndjson", catalog, "--taxonomy", taxonomy)
+
+    assert status == 0
+    result = json.loads(out)
+    # Lidl, Alesto, and "Cento Fine Foods, Inc.", whose comma is a legal-form join.
+    assert result["distinct_brand_values"] == 3
+    assert result["brand_values_with_comma_outside_legal_form"] == 0
+    assert result["brand_comma_examples"] == []
+    assert "3 distinct brand values, 0 with a comma outside a legal-form join" in err
+
+
+def test_string_brand_catalogue_counts_its_unsplit_comma_and_still_passes(
+    tmp_path, monkeypatch, capsys
+):
+    taxonomy = write_taxonomy(tmp_path)
+    catalog = write_catalog(tmp_path, with_brands(STRING_BRANDS))
+
+    status, out, _ = run(monkeypatch, capsys, "--ndjson", catalog, "--taxonomy", taxonomy)
+
+    assert status == 0  # reported, not gated: pre-#76 catalogues hold the string
+    result = json.loads(out)
+    assert result["distinct_brand_values"] == 3
+    assert result["brand_values_with_comma_outside_legal_form"] == 1
+    assert result["brand_comma_examples"] == ["Alesto, Lidl"]
+    assert "brand_values_with_comma_outside_legal_form" not in result["failed"]
+
+
+@pytest.mark.parametrize(
+    "value, stray",
+    [
+        ("Divine Flavor,LLC", False),  # legal form, separator kept as written
+        ("Acme, GmbH & Co. KG", False),
+        ("Lidl, Deluxe", True),  # a second brand, not a legal form
+        ("Lidl,", True),  # an empty piece is no legal form either
+        ("Inc., Lidl", True),  # a legal form only joins onto a brand before it
+    ],
+)
+def test_a_comma_counts_unless_every_later_piece_is_a_legal_form(
+    tmp_path, monkeypatch, capsys, value, stray
+):
+    taxonomy = write_taxonomy(tmp_path)
+    catalog = write_catalog(tmp_path, with_brands([[value], [], None]))
+
+    _, out, _ = run(monkeypatch, capsys, "--ndjson", catalog, "--taxonomy", taxonomy)
+
+    result = json.loads(out)
+    assert result["distinct_brand_values"] == 1  # an empty list and null add none
+    assert result["brand_values_with_comma_outside_legal_form"] == int(stray)
