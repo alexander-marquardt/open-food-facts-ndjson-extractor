@@ -838,7 +838,7 @@ code that wrote it is not a check.
 
 | Stage | Script | Reads | Answers |
 | :--- | :--- | :--- | :--- |
-| Artifact | `scripts/verify_catalog.py` | the NDJSON + the taxonomy snapshot | is the file tree-shaped, anchored, and inside the snapshot's vocabulary? |
+| Artifact | `scripts/verify_catalog.py` | the NDJSON + the taxonomy snapshot | is the file tree-shaped, anchored, and inside the snapshot's vocabulary? How many brand values does it hold, and how many are left unsplit? |
 | Identity | `scripts/build_manifest.py` | the dump, the taxonomy, the run reports | what was this built *from*, by checksum? |
 | Index | `scripts/verify_index.py` | a live index + the manifest | does what got loaded match what was built? |
 
@@ -893,6 +893,15 @@ Two further rules follow from the same reasoning:
   `_count` against `distinct_ids` rather than against the record count. The
   duplicates are accounted for downstream rather than unexplained. The 2026-08-03
   build carries 1 / 3 / 81 of them in en / es / fr, and all three pass.
+* **Brand values are reported, not gated (#71).** `distinct_brand_values` counts
+  the distinct `brand` values, and `brand_values_with_comma_outside_legal_form`
+  (with up to five `brand_comma_examples`) counts the ones whose comma is not a
+  lone legal form joined back onto its brand: `Cento Fine Foods, Inc.` is one
+  brand, `Alesto, Lidl` is two left unsplit. That second count is the
+  Efficiency-Metric for the brand split, and its target is 0. A catalogue built
+  before the split holds `brand` as one string. It is read as one value and its
+  commas are counted, but the run does not fail on them, because the rebuild
+  happens downstream.
 
 ```bash
 export PRISM_ELASTICSEARCH_URL=...  PRISM_ELASTICSEARCH_API_KEY=...
