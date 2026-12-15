@@ -18,6 +18,7 @@ from off_demo_extract.category_tags import (
     curate_category_tags,
 )
 from off_demo_extract.pricing import load_pricing_config, estimate_price
+from off_demo_extract.brands import split_brands
 from off_demo_extract.taxonomy import (
     PINNED_TAXONOMY_SHA256,
     AddressExplosionError,
@@ -1399,7 +1400,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
                 attrs["Dietary restrictions"] = list(dietary_restrictions)
 
             labels_tags = product.get("labels_tags") if isinstance(product.get("labels_tags"), list) else []
+            # ``brand`` (the raw string) prices as before; ``brands`` is stored (#71).
             brand = product.get("brands") if isinstance(product.get("brands"), str) else ""
+            brands = split_brands(brand)
             quantity = product.get("quantity") if isinstance(product.get("quantity"), str) else None
             serving_size = product.get("serving_size") if isinstance(product.get("serving_size"), str) else None
 
@@ -1454,7 +1457,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             doc = {
                 "id": gtin,
                 "title": title,
-                "brand": brand or "",
+                "brand": brands,
                 "description": description,
                 "image_url": image_url,
                 "price": price,
