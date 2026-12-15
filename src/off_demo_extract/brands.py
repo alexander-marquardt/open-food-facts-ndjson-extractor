@@ -3,7 +3,7 @@
 Open Food Facts documents ``brands`` as a "comma separated list of brands (not
 taxonomized)". Storing the whole string as one value made ``Alesto, Lidl`` its
 own brand next to ``Lidl``. The maintainer ruled on 2026-12-14
-(elastic/prism-grocery#370) that this is a parsing error, fixed here:
+that this is a parsing error, fixed here:
 
 * split on commas, trim each piece, drop empty pieces, keep the order (the first
   brand is the product's main brand);
