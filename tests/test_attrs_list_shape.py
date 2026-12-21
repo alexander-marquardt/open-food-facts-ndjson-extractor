@@ -102,12 +102,14 @@ COMMA_IN_SCALARS = "0065633074712"
 COUNTRIES_FREE_TEXT_DISAGREES = "0011152145969"
 
 # The attributes this call site reads from an Open Food Facts list. Written as
-# lists. ``Countries`` is not here: see the module docstring and #50.
+# lists. ``Countries`` is not here: see the module docstring and #50. Its
+# list-sourced sibling ``Country tags`` is.
 LIST_ATTRS = [
     "Labels",
     "Allergens",
     "Ingredients analysis",
     "Dietary restrictions",
+    "Country tags",
 ]
 
 # The attributes that carry a comma inside one legitimate value.
@@ -375,6 +377,38 @@ def test_countries_is_still_a_scalar_read_from_the_free_text_field() -> None:
     spaced = records[MULTI_LABEL]["attrs"]["Countries"]
     assert isinstance(spaced, str), f"{type(spaced)} -- see #50 before changing this"
     assert spaced == "United States, World", spaced
+
+
+def test_country_tags_is_a_list_read_from_countries_tags_beside_countries() -> None:
+    """``Country tags`` carries the ``countries_tags`` ids, ``Countries`` the prose (#50).
+
+    The maintainer kept both: ``Countries`` stays the free-text scalar (pinned by
+    the test above), and ``Country tags`` is added beside it from the canonical
+    list, through the same ``clean_tags(..., prefix_strip="en:")`` path as the
+    other list attributes, so each consumer chooses which one to read.
+
+    ``0011152145969`` is the row where the two disagree: the prose names France
+    twice, the tag list names two countries once each. Every product's value is
+    then compared element by element with its own source list, so a dropped,
+    added or reordered id fails here.
+    """
+    records = _records()
+
+    tags = records[COUNTRIES_FREE_TEXT_DISAGREES]["attrs"]["Country tags"]
+    assert tags == ["france", "united-states"], tags
+    assert records[COUNTRIES_FREE_TEXT_DISAGREES]["attrs"]["Countries"] == (
+        "France,États-Unis,en:france"
+    )
+
+    for code, record in records.items():
+        expected = [
+            t[len("en:"):] if t.startswith("en:") else t
+            for t in _source(code).get("countries_tags") or []
+        ]
+        if expected:
+            assert record["attrs"]["Country tags"] == expected, code
+        else:
+            assert "Country tags" not in record["attrs"], code
 
 
 def test_attr_keys_still_names_every_attribute() -> None:
