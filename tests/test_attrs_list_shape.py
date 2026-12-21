@@ -96,6 +96,12 @@ _FIXTURE = json.loads(
 )
 SOURCE_PRODUCTS: List[dict] = _FIXTURE["products"]
 TAXONOMY: Dict[str, dict] = _FIXTURE["taxonomy"]
+# The recorded countries taxonomy nodes those products name (#50 slice 2).
+COUNTRIES_TAXONOMY: Dict[str, dict] = json.loads(
+    (Path(__file__).resolve().parent / "fixtures" / "off_real_countries.json").read_text(
+        encoding="utf-8"
+    )
+)["taxonomy"]
 
 MULTI_LABEL = "0022506002357"
 COMMA_IN_SCALARS = "0065633074712"
@@ -103,13 +109,14 @@ COUNTRIES_FREE_TEXT_DISAGREES = "0011152145969"
 
 # The attributes this call site reads from an Open Food Facts list. Written as
 # lists. ``Countries`` is not here: see the module docstring and #50. Its
-# list-sourced sibling ``Country tags`` is.
+# list-sourced siblings ``Country tags`` and ``Country names`` are.
 LIST_ATTRS = [
     "Labels",
     "Allergens",
     "Ingredients analysis",
     "Dietary restrictions",
     "Country tags",
+    "Country names",
 ]
 
 # The attributes that carry a comma inside one legitimate value.
@@ -125,6 +132,8 @@ def _run_extract(tmp: Path) -> List[dict]:
     """Run the real CLI over the fixture products; return the written records."""
     taxonomy_path = tmp / "categories.json"
     taxonomy_path.write_text(json.dumps(TAXONOMY), encoding="utf-8")
+    # Read from beside the categories snapshot unless --countries-taxonomy names it.
+    (tmp / "countries.json").write_text(json.dumps(COUNTRIES_TAXONOMY), encoding="utf-8")
 
     input_path = tmp / "products.jsonl"
     input_path.write_text(
@@ -143,6 +152,7 @@ def _run_extract(tmp: Path) -> List[dict]:
             "--taxonomy", str(taxonomy_path),
             # A hand-built fixture is deliberately not the pinned snapshot.
             "--allow-unpinned-taxonomy",
+            "--allow-unpinned-countries-taxonomy",
             "--pricing-config", str(PRICING_CONFIG),
             "--progress-every", "0",
             "--progress-seconds", "0",
@@ -409,6 +419,32 @@ def test_country_tags_is_a_list_read_from_countries_tags_beside_countries() -> N
             assert record["attrs"]["Country tags"] == expected, code
         else:
             assert "Country tags" not in record["attrs"], code
+
+
+def test_country_names_are_the_english_taxonomy_names_of_country_tags() -> None:
+    """``Country names`` carries the English names of the ``Country tags`` ids (#50 slice 2).
+
+    The names are read from the recorded Open Food Facts countries taxonomy
+    (``fixtures/off_real_countries.json``), never from a table written here: the
+    row whose prose reads ``"France,États-Unis,en:france"`` gets
+    ``["France", "United States"]``. Every product's list is then checked to be
+    the same length and order as its ``Country tags``, so a name can always be
+    paired with its id by position.
+    """
+    records = _records()
+
+    attrs = records[COUNTRIES_FREE_TEXT_DISAGREES]["attrs"]
+    assert attrs["Country names"] == ["France", "United States"], attrs.get("Country names")
+    assert attrs["Country tags"] == ["france", "united-states"], attrs["Country tags"]
+    assert attrs["Countries"] == "France,États-Unis,en:france", attrs["Countries"]
+
+    for code, record in records.items():
+        tags = record["attrs"].get("Country tags")
+        if not tags:
+            assert "Country names" not in record["attrs"], code
+            continue
+        expected = [COUNTRIES_TAXONOMY["en:" + t]["name"]["en"] for t in tags]
+        assert record["attrs"]["Country names"] == expected, code
 
 
 def test_attr_keys_still_names_every_attribute() -> None:
