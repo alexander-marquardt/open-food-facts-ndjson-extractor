@@ -193,6 +193,15 @@ TAXONOMY_URL = "https://static.openfoodfacts.org/data/taxonomies/categories.json
 # refresh moves `category_path` values and must be a reviewable act.
 PINNED_TAXONOMY_SHA256 = "74717ecc001cf8661f6ec0bb3fc8c7a0cf317a6355a245004e892348fe575ec5"
 
+# The Open Food Facts countries taxonomy, the one source of ``attrs["Country
+# names"]`` (#50): every node is ``en:``-prefixed and carries an ``en`` name, so
+# the names come from upstream and no slug-to-name table lives in this repo.
+# Pinned the same way and for the same reason as the categories snapshot above:
+# moving it changes displayed names, so it is a reviewable edit. This digest is
+# the 268-node file fetched 2026-12-21 (735,310 bytes).
+COUNTRIES_TAXONOMY_URL = "https://static.openfoodfacts.org/data/taxonomies/countries.json"
+PINNED_COUNTRIES_TAXONOMY_SHA256 = "d314ff2fde53fb24de6aeaf80355ae1abc193814117b9f51ffe8fa0e827b452d"
+
 # Path separator used *inside* each emitted cumulative path string. Matches the
 # ``path_separator`` configured in the PRISM field map.
 PATH_SEPARATOR = "/"
@@ -225,6 +234,11 @@ def resolve_taxonomy(
     fetch: bool = False,
     expected_sha256: Optional[str] = PINNED_TAXONOMY_SHA256,
     log: Optional[Any] = None,
+    url: str = TAXONOMY_URL,
+    what: str = "category taxonomy",
+    flag: str = "taxonomy",
+    pin_name: str = "PINNED_TAXONOMY_SHA256",
+    depends: str = "Every category address",
 ) -> Path:
     """Return ``path`` once it is known to hold the snapshot the run asked for.
 
@@ -240,51 +254,87 @@ def resolve_taxonomy(
     * **The file is not the expected snapshot.** ``path.exists()`` waves through
       a stale, truncated or hand-edited file. Pass ``expected_sha256=None`` to
       state deliberately that this run is not pinned.
+
+    ``url``, ``what``, ``flag``, ``pin_name`` and ``depends`` only word the
+    refusals for another snapshot; :func:`resolve_countries_taxonomy` passes them.
     """
     if not path.exists():
         if not fetch:
             expected = expected_sha256 or "unpinned"
             raise TaxonomySnapshotError(
-                f"category taxonomy snapshot not found at {path} "
+                f"{what} snapshot not found at {path} "
                 f"(expected sha256 {expected}). It is not downloaded automatically: "
                 f"a build must not silently substitute today's upstream taxonomy for the "
-                f"pinned one. Put the snapshot at that path, name another with --taxonomy, "
-                f"or pass --fetch-taxonomy to download {TAXONOMY_URL} there on purpose."
+                f"pinned one. Put the snapshot at that path, name another with --{flag}, "
+                f"or pass --fetch-{flag} to download {url} there on purpose."
             )
         path.parent.mkdir(parents=True, exist_ok=True)
         if log:
-            log(f"--fetch-taxonomy: downloading {TAXONOMY_URL} to {path} ...")
+            log(f"--fetch-{flag}: downloading {url} to {path} ...")
         try:
-            with urllib.request.urlopen(TAXONOMY_URL) as resp:  # noqa: S310 (trusted OFF host)
+            with urllib.request.urlopen(url) as resp:  # noqa: S310 (trusted OFF host)
                 data = resp.read()
         except OSError as exc:  # URLError and friends are all OSError subclasses
             # An opt-in fetch that could not complete is still a run without its
             # taxonomy, and it exits through the same named error rather than a
             # traceback — the caller has one thing to catch, not two.
             raise TaxonomySnapshotError(
-                f"could not download the category taxonomy from {TAXONOMY_URL} to {path}: {exc}"
+                f"could not download the {what} from {url} to {path}: {exc}"
             ) from exc
         path.write_bytes(data)
         if log:
-            log(f"Saved category taxonomy ({len(data):,} bytes) to {path}")
+            log(f"Saved {what} ({len(data):,} bytes) to {path}")
 
     if expected_sha256:
         actual = taxonomy_sha256(path)
         if actual != expected_sha256:
             raise TaxonomySnapshotError(
-                f"category taxonomy snapshot {path} is not the pinned one: "
+                f"{what} snapshot {path} is not the pinned one: "
                 f"expected sha256 {expected_sha256}, found {actual}. "
-                f"Every category address is a function of this file, so a build against it "
+                f"{depends} is a function of this file, so a build against it "
                 f"would not be comparable to the pinned ones. Restore the pinned snapshot, "
-                f"update PINNED_TAXONOMY_SHA256 in a commit if the pin is meant to move, "
-                f"or pass --allow-unpinned-taxonomy to build against this file knowingly."
+                f"update {pin_name} in a commit if the pin is meant to move, "
+                f"or pass --allow-unpinned-{flag} to build against this file knowingly."
             )
         if log:
-            log(f"Category taxonomy {path} matches the pinned sha256 {expected_sha256}.")
+            log(f"{what.capitalize()} {path} matches the pinned sha256 {expected_sha256}.")
     elif log:
-        log(f"Category taxonomy {path} used WITHOUT a sha256 pin (--allow-unpinned-taxonomy).")
+        log(f"{what.capitalize()} {path} used WITHOUT a sha256 pin (--allow-unpinned-{flag}).")
 
     return path
+
+
+def resolve_countries_taxonomy(
+    path: Path,
+    *,
+    fetch: bool = False,
+    expected_sha256: Optional[str] = PINNED_COUNTRIES_TAXONOMY_SHA256,
+    log: Optional[Any] = None,
+) -> Path:
+    """:func:`resolve_taxonomy` for the countries snapshot behind ``Country names``."""
+    return resolve_taxonomy(
+        path,
+        fetch=fetch,
+        expected_sha256=expected_sha256,
+        log=log,
+        url=COUNTRIES_TAXONOMY_URL,
+        what="countries taxonomy",
+        flag="countries-taxonomy",
+        pin_name="PINNED_COUNTRIES_TAXONOMY_SHA256",
+        depends='Every attrs["Country names"] value',
+    )
+
+
+def country_names(countries: Dict[str, Any], tag_ids: Sequence[str]) -> List[str]:
+    """English names for ``Country tags`` ids, one per id, in the same order (#50).
+
+    The ids arrive with ``en:`` stripped (``united-states``), so it is put back
+    to find the node; an id that kept another prefix is looked up as it is. The
+    name goes through :func:`display_label`, the rule ``category_path`` labels
+    use, so an id the taxonomy lacks reads de-slugged (``Foo bar``) rather than
+    dropping out and breaking the pairing by position with ``Country tags``.
+    """
+    return [display_label(countries, t if ":" in t else f"en:{t}", "en") for t in tag_ids]
 
 
 def load_taxonomy(path: Path) -> Dict[str, Any]:

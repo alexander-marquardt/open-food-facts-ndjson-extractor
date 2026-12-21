@@ -24,7 +24,7 @@ This tool transforms raw, complex Open Food Facts data into a flattened, search-
 | `taxonomy_tags` | list | Cleaned, flat list of the product's own category tags, de-duplicated, **validated against the taxonomy** (see [Tags that are not taxonomy categories](#tags-that-are-not-taxonomy-categories)) and rendered with the taxonomy's display name for `--lang` — the **same** label the matching `category_path` segment carries, so the two fields can be joined on string. At most 20 values, and never at the expense of a node on the product's own `category_path` (see [How long the flat list is](#how-long-the-flat-list-is)). |
 | `category_path` | list | **Hierarchical** category addresses — the union of the cumulative `/`-joined prefixes of **every** position the product sits at (e.g. `["Snacks", "Snacks/Salty snacks", "Snacks/Salty snacks/Crisps"]`), reconstructed from the Open Food Facts category taxonomy graph. The source taxonomy is a DAG, so a product is often reachable by several breadcrumbs; see [Several addresses per product](#several-addresses-per-product). Powers breadcrumb-style, drill-down category facets. |
 | `category_path_primary` | list | The **one** address the product page leads with, as its own cumulative chain — always a prefix of `category_path`. A renderer showing "one address plus *also categorized as …*" reads this for the first half and the rest of `category_path` for the second. |
-| `attrs` | object | **Flattened Dictionary** of key-value attributes (e.g., Nutri-Score, Energy). Most values are strings; the five attributes read from an Open Food Facts list — `Labels`, `Allergens`, `Ingredients analysis`, `Dietary restrictions`, `Country tags` — are **lists of values** (see [Multi-valued attributes](#multi-valued-attributes)). |
+| `attrs` | object | **Flattened Dictionary** of key-value attributes (e.g., Nutri-Score, Energy). Most values are strings; the six attributes read from an Open Food Facts list — `Labels`, `Allergens`, `Ingredients analysis`, `Dietary restrictions`, `Country tags`, `Country names` — are **lists of values** (see [Multi-valued attributes](#multi-valued-attributes)). |
 | `attr_keys` | list | List of all keys available in `attrs` for faceting. |
 | `dietary_restrictions` | list | Extracted dietary tags (e.g., vegan, vegetarian), derived from `labels_tags` + `ingredients_analysis_tags`, positive-only. |
 | `labels` | list | `attrs["Labels"]` as its own field — the product's Open Food Facts label tags (`organic`, `no-gluten`, `fair-trade`, …). |
@@ -148,6 +148,9 @@ The output is a clean, flat JSON object, ready to be indexed into a search engin
     "Country tags": [
       "united-states"
     ],
+    "Country names": [
+      "United States"
+    ],
     "Category": "Plant-based foods and beverages",
     "Energy (kcal/100g)": "800 kcal",
     "Fat (g/100g)": "93.3 g",
@@ -170,6 +173,7 @@ The output is a clean, flat JSON object, ready to be indexed into a search engin
   "attr_keys": [
     "Category",
     "Countries",
+    "Country names",
     "Country tags",
     "Dietary restrictions",
     "Eco-Score",
@@ -228,7 +232,7 @@ shape a value is written in decides whether it can be queried:
 | `["no-gluten", "vegetarian", "green-dot"]` | matches | three buckets, one per value |
 | `"no-gluten, vegetarian, green-dot"` | no match | one bucket: the whole string |
 
-Five attributes are read from an Open Food Facts **list** field and are
+Six attributes are read from an Open Food Facts **list** field and are
 therefore written as lists:
 
 | attribute | Open Food Facts source |
@@ -238,6 +242,7 @@ therefore written as lists:
 | `Ingredients analysis` | `ingredients_analysis_tags` |
 | `Dietary restrictions` | derived from `labels_tags` + `ingredients_analysis_tags` |
 | `Country tags` | `countries_tags` |
+| `Country names` | `countries_tags`, each id's English name in the countries taxonomy |
 
 Every other attribute is a single value and stays a string. **That distinction
 cannot be recovered from the value itself**: `Modelled margin`, `Estimated unit
@@ -256,7 +261,22 @@ stripped, in source order (`"France,États-Unis,en:france"` comes with
 `["france", "united-states"]`). Both are kept, so each consumer chooses: the
 prose to display as written, the tag ids to filter or facet on
 ([#50](https://github.com/alexander-marquardt/open-food-facts-ndjson-extractor/issues/50)).
-`Country tags` is in `attrs` only; it has no per-fact field of its own.
+`Country names` holds the English names of those ids in the same order and with
+the same length (`["France", "United States"]`), so a name pairs with its id by
+position. They are read from the Open Food Facts countries taxonomy, a pinned
+snapshot of
+[`https://static.openfoodfacts.org/data/taxonomies/countries.json`](https://static.openfoodfacts.org/data/taxonomies/countries.json)
+(`PINNED_COUNTRIES_TAXONOMY_SHA256` in `src/off_demo_extract/taxonomy.py`), and
+never from a table in this repo. An id the snapshot lacks reads de-slugged, as
+category labels do. The file is read from `countries.json` beside the categories
+snapshot (`data/json_source/` by default), or from `--countries-taxonomy <path>`.
+Its pin works like the categories pin: a file whose digest differs stops the run
+unless `--allow-unpinned-countries-taxonomy` is passed, and nothing is downloaded
+unless `--fetch-countries-taxonomy` is passed. One difference: if no file is at
+the default path, the run still builds, without `Country names`, and logs a
+warning. If a path you named with `--countries-taxonomy` is missing, the run
+stops. `--no-taxonomy` reads neither snapshot.
+`Country tags` and `Country names` are in `attrs` only; neither has a per-fact field of its own.
 
 The same distinction carries into the per-fact fields below: `labels`,
 `allergens` and `ingredients_analysis` are lists, `countries` is one string, and

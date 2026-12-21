@@ -20,9 +20,12 @@ from off_demo_extract.category_tags import (
 from off_demo_extract.pricing import load_pricing_config, estimate_price
 from off_demo_extract.brands import split_brands
 from off_demo_extract.taxonomy import (
+    PINNED_COUNTRIES_TAXONOMY_SHA256,
     PINNED_TAXONOMY_SHA256,
     AddressExplosionError,
     TaxonomySnapshotError,
+    country_names,
+    resolve_countries_taxonomy,
     resolve_taxonomy,
     load_taxonomy,
     build_canonical_parent_map,
@@ -743,6 +746,7 @@ def format_nutrient(nutriments: Dict[str, Any], key_100g: str, unit_key: Optiona
 def build_attrs(
     product: Dict[str, Any],
     primary_category_label: Optional[str],
+    countries_taxonomy: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, AttrValue]:
     """Build the ``attrs`` map.
 
@@ -804,6 +808,9 @@ def build_attrs(
     country_tags = clean_tags(product.get("countries_tags"), prefix_strip="en:")
     if country_tags:
         attrs["Country tags"] = country_tags
+        # Their English names, from the pinned countries taxonomy only (#50).
+        if countries_taxonomy is not None:
+            attrs["Country names"] = country_names(countries_taxonomy, country_tags)
 
     # Category: suppress undefined-like values.
     #
@@ -1071,8 +1078,22 @@ def build_parser(
     p.add_argument(
         "--no-taxonomy",
         action="store_true",
-        help="Disable hierarchical category_path extraction (emit it empty).",
+        help="Disable hierarchical category_path extraction (emit it empty) and read no "
+        "countries taxonomy (no Country names).",
     )
+    # Countries taxonomy: the source of attrs["Country names"] (#50), pinned too.
+    p.add_argument(
+        "--countries-taxonomy",
+        type=Path,
+        default=None,
+        help="Path to the Open Food Facts countries taxonomy JSON (default: countries.json "
+        "beside the --taxonomy file). Named here, a missing file is an error; at the default "
+        "path, the run builds without Country names and says so.",
+    )
+    p.add_argument("--fetch-countries-taxonomy", action="store_true",
+                   help="Download the countries taxonomy when it is missing, instead of skipping it.")
+    p.add_argument("--allow-unpinned-countries-taxonomy", action="store_true",
+                   help="Read the countries taxonomy whatever its sha256.")
 
     # Debug/perf controls
     p.add_argument("--max-input-lines", type=int, default=0)
@@ -1159,6 +1180,29 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             taxonomy = None
     else:
         log("Category taxonomy disabled (--no-taxonomy); category_path will be empty.")
+
+    countries_taxonomy: Optional[Dict[str, Any]] = None
+    countries_path = args.countries_taxonomy or (
+        (args.taxonomy or default_taxonomy).with_name("countries.json")
+    )
+    if args.no_taxonomy:
+        log("Countries taxonomy disabled (--no-taxonomy); Country names will not be written.")
+    elif args.countries_taxonomy or args.fetch_countries_taxonomy or countries_path.exists():
+        try:
+            resolve_countries_taxonomy(
+                countries_path,
+                fetch=args.fetch_countries_taxonomy,
+                expected_sha256=None if args.allow_unpinned_countries_taxonomy else PINNED_COUNTRIES_TAXONOMY_SHA256,
+                log=log,
+            )
+            countries_taxonomy = load_taxonomy(countries_path)
+        except (TaxonomySnapshotError, ValueError) as exc:
+            log(f"ERROR: {exc}")
+            return 2
+        log(f"Countries taxonomy: {len(countries_taxonomy):,} nodes from {countries_path}")
+    else:
+        log(f"WARNING: no countries taxonomy at {countries_path}; attrs Country names will not be "
+            "written. Name one with --countries-taxonomy or pass --fetch-countries-taxonomy.")
 
     # Resolve the clean-data gate. It only makes sense with a loaded taxonomy;
     # when there is none, emitting an empty path for every record means the gate
@@ -1385,7 +1429,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
                 c.unanchored_category_path += 1
                 continue
 
-            attrs = build_attrs(product, primary_category_label=primary_category_label)
+            attrs = build_attrs(
+                product, primary_category_label=primary_category_label, countries_taxonomy=countries_taxonomy
+            )
 
             dietary_restrictions = dietary_restrictions_from_off(product)
             if dietary_restrictions:
