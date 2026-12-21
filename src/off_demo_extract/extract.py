@@ -787,19 +787,12 @@ def build_attrs(
     if analysis:
         attrs["Ingredients analysis"] = analysis
 
-    # Countries stays a scalar read from the free-text ``countries`` field, and
-    # is deliberately NOT part of this correction.
+    # Countries stays a scalar read from the free-text ``countries`` field.
+    # Open Food Facts publishes the canonical list separately as
+    # ``countries_tags``; #50 kept both rather than switching, so the list is
+    # added beside it as ``Country tags`` (below) and each consumer chooses.
     #
-    # It looks like a sixth multi-valued attribute and it is not one *here*: this
-    # call site never had a list to preserve. Open Food Facts publishes the
-    # canonical list separately as ``countries_tags``; reading it instead would
-    # not be undoing a join, it would be changing which source field the
-    # attribute reads, and with it the displayed value ("United States" becomes
-    # "united-states"). That is a decision about what the catalog shows, not a
-    # shape correction, so it is tracked on its own in #50 rather than made in
-    # passing here.
-    #
-    # What must never happen is the other option: splitting this value on commas.
+    # What must never happen is splitting this value on commas.
     # It is prose written by whoever edited the product -- the dump carries
     # "France, United States", "Frankreich,Deutschland" and
     # "France,États-Unis,en:france" -- and a comma split is the same heuristic
@@ -807,6 +800,10 @@ def build_attrs(
     countries = get_first_str(product, "countries")
     if countries:
         attrs["Countries"] = countries
+
+    country_tags = clean_tags(product.get("countries_tags"), prefix_strip="en:")
+    if country_tags:
+        attrs["Country tags"] = country_tags
 
     # Category: suppress undefined-like values.
     #
