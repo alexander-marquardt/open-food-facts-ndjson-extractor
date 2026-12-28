@@ -17,13 +17,32 @@ import re
 import sys
 from pathlib import Path
 
+# The tools and credit shapes are those of ``scripts/check_commit_msg.py`` in
+# alexander-marquardt/synthetic-ecommerce-data. That script also refuses a tool
+# named anywhere in the message; this one judges only how a line starts.
+# Word boundaries keep people out: "Hallman" holds "llm", and Devin is a first
+# name, so only the ``devin-ai`` account is matched.
+AI_TOOL = (
+    r"(?:\bclaude(?![a-z])|anthropic|copilot|openai|gpt|\bcursor\b|\bllms?\b"
+    r"|\bai[- ]bot\b|\bdevin-ai|\b(?:aider|codex|windsurf|gemini)\b"
+    r"|\b(?:opus|sonnet|haiku|o\d-(?:mini|preview))\b|(?<![/\w.])assistant\b)"
+)
+
 AI_CREDIT_LINES = re.compile(
-    r"co-authored-by:.*(copilot|claude|anthropic|openai|chatgpt|cursor|ai[- ]bot)"
-    r"|generated (with|by) +([^ ]+ +){0,2}\W?(claude|copilot|chatgpt|openai|gpt|ai\b)"
-    r"|\N{ROBOT FACE}.*generated"
-    r"|ai[- ]assisted"
-    r"|made-with:\s*([^ ]+ +){0,2}cursor"
-    r"|agent-logs-url:",
+    # A list marker or a quote mark may come before the credit.
+    r"[\s>*-]*(?:"
+    # A trailer: Co-authored-by, Reviewed-by, Generated-by and the like.
+    rf"(?:co-?authored[- ]?by\b|[\w-]+-by\s*:).*(?:{AI_TOOL}|\[bot\])"
+    # The generator repo refuses this trailer whatever name it carries.
+    r"|assisted[- ]by\s*:"
+    r"|(?:generat(?:ed|ing)|written|drafted|authored|created|made)"
+    # A bare "ai" counts in a phrase, but not as the domain of an address.
+    rf"[- ](?:with|by|using)\b.{{0,40}}?(?:{AI_TOOL}|(?<![/\w.@])(?:ai|bot)\b)"
+    r"|ai[- ](?:assisted|generated|written|authored|drafted)\b"
+    r"|\N{ROBOT FACE}"
+    r"|(?:agent-logs-url|claude-session)\s*:"
+    r"|potential fix for pull request finding"
+    r")",
     re.IGNORECASE,
 )
 

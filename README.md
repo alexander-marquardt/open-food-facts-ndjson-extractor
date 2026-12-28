@@ -1279,8 +1279,9 @@ pre-commit install
 
 A commit whose message credits an AI tool, such as an AI co-author trailer, is
 then refused, and the message names the line to remove. CI does not check this,
-so a clone without the hooks is not covered. To run the tests before each push
-as well, add `pre-commit install --hook-type pre-push`.
+so a clone without the hooks is not covered. Any `Assisted-by:` trailer and any
+`[bot]` co-author is refused too. To run the tests before each push as well, add
+`pre-commit install --hook-type pre-push`.
 
 ## Quickstart (uv)
 
