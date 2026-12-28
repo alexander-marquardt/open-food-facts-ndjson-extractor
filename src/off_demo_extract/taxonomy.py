@@ -160,7 +160,6 @@ every one of the 1,070 ties today, while being immune to that order changing.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 import urllib.request
@@ -178,6 +177,8 @@ from typing import (
     TextIO,
     Tuple,
 )
+
+from off_demo_extract.identity import file_sha256
 
 TAXONOMY_URL = "https://static.openfoodfacts.org/data/taxonomies/categories.json"
 
@@ -206,8 +207,6 @@ PINNED_COUNTRIES_TAXONOMY_SHA256 = "d314ff2fde53fb24de6aeaf80355ae1abc193814117b
 # ``path_separator`` configured in the PRISM field map.
 PATH_SEPARATOR = "/"
 
-_HASH_CHUNK = 1 << 22
-
 
 class TaxonomySnapshotError(RuntimeError):
     """The taxonomy snapshot on disk is not the one the run asked for.
@@ -221,11 +220,7 @@ class TaxonomySnapshotError(RuntimeError):
 
 def taxonomy_sha256(path: Path) -> str:
     """Return the sha256 of ``path``, read in chunks (the snapshot is ~4.5MB)."""
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(_HASH_CHUNK), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    return file_sha256(path)
 
 
 def resolve_taxonomy(

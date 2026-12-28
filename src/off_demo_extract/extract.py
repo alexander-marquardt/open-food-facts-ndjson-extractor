@@ -19,6 +19,7 @@ from off_demo_extract.category_tags import (
 )
 from off_demo_extract.pricing import load_pricing_config, estimate_price
 from off_demo_extract.brands import split_brands
+from off_demo_extract.identity import file_identity
 from off_demo_extract.taxonomy import (
     PINNED_COUNTRIES_TAXONOMY_SHA256,
     PINNED_TAXONOMY_SHA256,
@@ -1300,6 +1301,30 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     log(f"Language:       {lang}")
     if args.require_category:
         log(f"Categories: require real category (exclude={sorted(cat_exclude)})")
+
+    # What this run read, by checksum: a path does not say which dump or taxonomy
+    # sat there. Taken before the extraction, and unconditionally, because the
+    # report is the one artifact every completed run leaves (#31). A key is null
+    # when the run read no such file.
+    log("Checksumming the inputs...")
+    inputs: Dict[str, Optional[Dict[str, Any]]] = {
+        "dump": file_identity(args.input),
+        "taxonomy": None,
+        "pricing_config": file_identity(args.pricing_config),
+        "countries_taxonomy": None,
+    }
+    if not args.no_taxonomy:
+        # Null counts: the file was read and did not parse, so no node was loaded.
+        inputs["taxonomy"] = {
+            **file_identity(args.taxonomy or default_taxonomy),
+            "nodes": len(taxonomy) if taxonomy is not None else None,
+            "global_roots": len(taxonomy_roots) if taxonomy is not None else None,
+        }
+    if countries_taxonomy is not None:
+        inputs["countries_taxonomy"] = file_identity(countries_path)
+    if inputs["dump"]["sha256"] is None:
+        log(f"WARNING: {args.input} is not a regular file, so the report cannot "
+            "identify the dump and no build manifest can be made from this run.")
     log("Starting extraction...")
 
     with open_maybe_gzip(args.input) as f, args.output.open("w", encoding="utf-8") as out:
@@ -1619,6 +1644,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         "input": str(args.input),
         "output": str(args.output),
         "pricing_config": str(args.pricing_config),
+        "inputs": inputs,
         "elapsed_seconds": elapsed,
         "counters": c.__dict__,
         # Property 2: every category must have exactly one PRIMARY position, and

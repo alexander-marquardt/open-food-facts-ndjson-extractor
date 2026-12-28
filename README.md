@@ -866,13 +866,39 @@ code that wrote it is not a check.
 | Stage | Script | Reads | Answers |
 | :--- | :--- | :--- | :--- |
 | Artifact | `scripts/verify_catalog.py` | the NDJSON + the taxonomy snapshot | is the file tree-shaped, anchored, and inside the snapshot's vocabulary? How many brand values does it hold, and how many are left unsplit? |
-| Identity | `scripts/build_manifest.py` | the dump, the taxonomy, the run reports | what was this built *from*, by checksum? |
+| Identity | `scripts/build_manifest.py` | the run reports, the finished catalogs | what was this built *from*, by checksum? |
 | Index | `scripts/verify_index.py` | a live index + the manifest | does what got loaded match what was built? |
 
 The third stage is the one that used to be missing, and its absence cost
 something concrete: `catalog_fr_v13` held 195,209 documents where its extract has
 222,955 distinct ids, and the 12.5% shortfall survived months and three index
 generations because no check ever put the two numbers side by side.
+
+### What a build was made from
+
+The extractor's report carries an `inputs` block: the name, size, mtime and
+sha256 of the dump, the taxonomy (with the node and global-root counts of what
+was loaded), the pricing config and the countries taxonomy. An input the run did
+not read is `null`. The checksums are taken on every run, before the extraction,
+so even a ten-record sample reads the whole dump once; there is no flag to skip
+them. A dump read from a pipe is named with a `null` digest, and the log says so.
+
+`scripts/build_manifest.py` copies those entries rather than hashing the inputs
+again, so it takes no `--dump` or `--taxonomy`:
+
+```bash
+python scripts/build_manifest.py \
+    --locale en:report_en.json:verify_en.json:off_en.ndjson \
+    --locale fr:report_fr.json:verify_fr.json:off_fr.ndjson \
+    --out builds/<date>/build_manifest.json
+```
+
+It writes nothing and exits non-zero when two locales' reports carry different
+digests for the same input, when a report has no digest for the dump, the pricing
+config or a taxonomy it read, or when a catalog named in `--locale` is not a
+regular file. Reports written before the `inputs` block existed are refused for
+that reason; re-run the extractor to pin such a build. A `--no-taxonomy` build is
+pinned with `"taxonomy": null`, as long as every locale was built that way.
 
 ### Checking the catalog on disk
 
@@ -1175,13 +1201,14 @@ ecommerce-open-food-facts/
 │   └── off_demo_extract/  # Python Package
 │       ├── extract.py     # Main extraction pipeline
 │       ├── brands.py      # OFF `brands` → one brand value per brand
+│       ├── identity.py    # Name, size, mtime and sha256 of a file, for the report
 │       ├── taxonomy.py    # OFF taxonomy graph → hierarchical category_path
 │       ├── category_tags.py  # Curated aliases/drops + validation of product tags
 │       └── pricing.py     # Synthetic price model
 ├── scripts/
 │   ├── verify_catalog.py  # Re-derives the catalog's properties from the NDJSON,
 │   │                      #   and fails on every one that does not hold
-│   ├── build_manifest.py  # Pins dump / taxonomy / commit by checksum
+│   ├── build_manifest.py  # Collates the run reports: input checksums, commit, counts
 │   ├── verify_index.py    # Checks a live index against that manifest (read-only)
 │   ├── inject_category_path.py  # Adds category_path to an already-loaded index,
 │   │                            #   and fails when the updates miss their documents
