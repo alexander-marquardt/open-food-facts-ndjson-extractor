@@ -245,6 +245,50 @@ def test_the_manifest_refuses_a_report_that_identifies_no_inputs(tmp_path: Path)
     assert not out.exists()
 
 
+def test_the_manifest_refuses_a_catalog_it_cannot_hash(tmp_path: Path) -> None:
+    """A mistyped catalog path must not become an entry with a null digest."""
+    report = _extract(tmp_path / "a")
+    out = tmp_path / "manifest.json"
+    rc, stderr = _build_manifest(out, f"en:{report}::{tmp_path / 'no_such_catalog.ndjson'}")
+    assert rc != 0
+    assert "the en catalog is not a regular file" in stderr, stderr
+    assert "no_such_catalog.ndjson" in stderr, stderr
+    assert not out.exists()
+
+
+def test_the_manifest_pins_a_build_that_read_no_taxonomy(tmp_path: Path) -> None:
+    """``--no-taxonomy`` is a fact about the build, so it is recorded as null."""
+    report = _extract(tmp_path / "a", "--no-taxonomy")
+    out = tmp_path / "manifest.json"
+    rc, stderr = _build_manifest(out, f"en:{report}")
+    assert rc == 0, stderr
+    manifest = json.loads(out.read_text(encoding="utf-8"))
+    assert manifest["taxonomy"] is None
+    assert manifest["dump"]["sha256"] == _sha(DUMP_BYTES)
+
+
+def test_the_manifest_refuses_a_taxonomy_read_without_a_digest(tmp_path: Path) -> None:
+    """Null means not read; an entry with no digest was read and is unidentified."""
+    report = _extract(tmp_path / "a")
+    data = json.loads(report.read_text(encoding="utf-8"))
+    data["inputs"]["taxonomy"]["sha256"] = None
+    report.write_text(json.dumps(data), encoding="utf-8")
+    out = tmp_path / "manifest.json"
+    rc, stderr = _build_manifest(out, f"en:{report}")
+    assert rc != 0
+    assert "en report records no sha256 for taxonomy" in stderr, stderr
+    assert not out.exists()
+
+
+def test_the_manifest_refuses_a_locale_built_without_the_taxonomy(tmp_path: Path) -> None:
+    first, second = _extract(tmp_path / "a"), _extract(tmp_path / "b", "--no-taxonomy")
+    out = tmp_path / "manifest.json"
+    rc, stderr = _build_manifest(out, f"en:{first}", f"fr:{second}")
+    assert rc != 0
+    assert "disagree about taxonomy:" in stderr and "fr=not read" in stderr, stderr
+    assert not out.exists()
+
+
 def test_the_manifest_refuses_to_pin_nothing(tmp_path: Path) -> None:
     out = tmp_path / "manifest.json"
     rc, stderr = _build_manifest(out)
