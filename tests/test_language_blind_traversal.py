@@ -21,7 +21,7 @@ The fix, and what these tests pin
 Traversal is language-blind: one parent map over all 14,457 nodes, for every
 catalog. The language filter moved to where the localization argument actually
 holds — which tags a product may be **filed under**, and which values the flat
-``categories`` field may carry — and labels are localized at render time by
+``taxonomy_tags`` field may carry — and labels are localized at render time by
 ``display_label``'s existing ``lang`` → ``en`` → ``xx`` → slug fallback.
 
 So there are three separable claims here and each has its own test: chains reach

@@ -48,7 +48,7 @@ never per product:
    ``name`` in the requested language, falling back to English, then ``xx``, then
    a prettified slug) and each address is emitted as cumulative ``/``-joined
    paths. That function is the single place a category's label is decided — the
-   flat ``categories`` field calls it too, so the two fields can never disagree
+   flat ``taxonomy_tags`` field calls it too, so the two fields can never disagree
    about what one node is called.
 
 Several addresses per node, one of them primary
@@ -120,7 +120,7 @@ holds, and nowhere else:
 * **Leaf choice is language-filtered.** ``keep_prefixes`` still decides which of
   the product's *own* tags may be the leaf, which is what keeps a French-only
   category from being the thing an English product is filed under, and it is the
-  same set :func:`eligible_nodes` hands the flat ``categories`` field. The one
+  same set :func:`eligible_nodes` hands the flat ``taxonomy_tags`` field. The one
   prefix that is exempt is ``xx``, which marks a node named identically in every
   language and is therefore eligible in every catalog rather than in none; see
   :func:`default_keep_prefixes`.
@@ -412,7 +412,7 @@ def display_label(taxonomy: Dict[str, Any], canonical_id: str, lang: str = "en")
     """The label a category node renders under — **the only** place that decides it.
 
     Every emitted field that shows a category to a human must call this: the
-    hierarchical ``category_path`` segments and the flat ``categories`` values
+    hierarchical ``category_path`` segments and the flat ``taxonomy_tags`` values
     alike. Two renderings of the same node used to be produced by two rules — the
     taxonomy ``name`` here, and a mechanical de-slug of the tag id over in the
     extractor — so the same node read ``Plant-based foods`` in one field and
@@ -460,7 +460,7 @@ def _lang_filter(keep_prefixes: Optional[Set[str]]):
 
     ``keep_prefixes`` (e.g. ``{"en"}``) keeps an English catalog from *naming* a
     French-only node like ``fr:pates-a-tartiner``: it decides which ids may be a
-    product's leaf and which may be a value of the flat ``categories`` field.
+    product's leaf and which may be a value of the flat ``taxonomy_tags`` field.
     English is the taxonomy's backbone language, so callers typically include
     ``"en"`` — and ``"xx"``, which is not a language at all but upstream's marker
     for a node named identically everywhere; see
@@ -490,7 +490,7 @@ def eligible_nodes(
     """Taxonomy ids this catalog is allowed to **name**.
 
     That is: the ids a product may be filed *under* (the leaf of its chain) and
-    the ids the flat ``categories`` field may carry. Both fields draw on this one
+    the ids the flat ``taxonomy_tags`` field may carry. Both fields draw on this one
     set so they can never disagree about what exists.
 
     This is **not** the set a chain may walk through — see
@@ -1088,7 +1088,7 @@ def default_keep_prefixes(lang: str) -> Set[str]:
 
     English is the taxonomy backbone; the persona language rides alongside it so
     localized-only nodes are still filable while foreign-language noise stays out
-    of the leaf and out of the flat ``categories`` field.
+    of the leaf and out of the flat ``taxonomy_tags`` field.
 
     ``xx`` is always in the set, and is not a language. Upstream uses that prefix
     for a node whose name is *the same in every language* — 34 of them in the
@@ -1203,7 +1203,7 @@ class AddressAudit:
     * **one primary address per node** — a node's primary cumulative path is the
       same everywhere;
     * **one label per node** — the node reads identically in ``category_path``
-      and in the flat ``categories`` list. Holds by construction now that both
+      and in the flat ``taxonomy_tags`` list. Holds by construction now that both
       come from :func:`display_label`, and this is what proves it stayed true;
     * **one node per label** — the inverse. Two distinct nodes rendering the same
       string make the two fields ambiguous to join even with the labels unified,
@@ -1212,7 +1212,7 @@ class AddressAudit:
       language-blind, over the 8,965 / 9,354 / 11,753 nodes reachable in an
       English, Spanish and French path, all of whose labels are distinct — but
       *not* zero over the flat
-      ``categories`` field, which carries the product's tags whatever their
+      ``taxonomy_tags`` field, which carries the product's tags whatever their
       language prefix: upstream holds duplicate nodes such as
       ``en:capsicum-frutescens`` and ``fr:capsicum-frutescens`` that render to one
       string. A real English run over the first 200,000 export lines reports 2;

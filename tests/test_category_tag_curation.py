@@ -198,7 +198,7 @@ def test_without_a_taxonomy_tags_are_kept_but_curated_drops_still_apply() -> Non
     """--no-taxonomy has nothing to validate against, so it must not refuse everything.
 
     Refusing every tag with no vocabulary loaded would empty the flat
-    ``categories`` field for the entire run — worse than the unvalidated field
+    ``taxonomy_tags`` field for the entire run — worse than the unvalidated field
     this module replaces. The curated drops do not need a taxonomy to be wrong,
     so they still fire.
     """
