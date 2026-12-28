@@ -108,8 +108,13 @@ def write_catalog(tmp_path: Path, records: List[Dict[str, Any]], name: str = "ca
 
 
 def run(monkeypatch, capsys, *args: Any) -> Tuple[int, str, str]:
-    """Invoke ``main()`` the way a shell does, and return (status, stdout, stderr)."""
-    monkeypatch.setattr(sys, "argv", ["verify_catalog.py", *[str(a) for a in args]])
+    """Invoke ``main()`` the way a shell does, and return (status, stdout, stderr).
+
+    The taxonomy here is synthetic, so it is never the pinned one; the pin itself
+    is tested in ``test_catalog_taxonomy_pin.py``.
+    """
+    argv = ["verify_catalog.py", "--allow-unpinned-taxonomy", *[str(a) for a in args]]
+    monkeypatch.setattr(sys, "argv", argv)
     status = verify_catalog.main()
     captured = capsys.readouterr()
     return status, captured.out, captured.err
@@ -653,7 +658,7 @@ def test_missing_taxonomy_exits_two(tmp_path, monkeypatch, capsys):
     )
 
     assert status == 2
-    assert "cannot read the taxonomy snapshot" in err
+    assert "taxonomy snapshot not found" in err
 
 
 def test_unparseable_line_exits_two_and_names_the_line(tmp_path, monkeypatch, capsys):

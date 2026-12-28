@@ -234,6 +234,7 @@ def resolve_taxonomy(
     flag: str = "taxonomy",
     pin_name: str = "PINNED_TAXONOMY_SHA256",
     depends: str = "Every category address",
+    remedy: Optional[str] = None,
 ) -> Path:
     """Return ``path`` once it is known to hold the snapshot the run asked for.
 
@@ -252,16 +253,22 @@ def resolve_taxonomy(
 
     ``url``, ``what``, ``flag``, ``pin_name`` and ``depends`` only word the
     refusals for another snapshot; :func:`resolve_countries_taxonomy` passes them.
+    ``remedy`` replaces the advice that ends both refusals, for a caller that is not
+    a build: ``scripts/verify_catalog.py`` has no ``--fetch-taxonomy`` to suggest.
     """
     if not path.exists():
         if not fetch:
             expected = expected_sha256 or "unpinned"
             raise TaxonomySnapshotError(
                 f"{what} snapshot not found at {path} "
-                f"(expected sha256 {expected}). It is not downloaded automatically: "
-                f"a build must not silently substitute today's upstream taxonomy for the "
-                f"pinned one. Put the snapshot at that path, name another with --{flag}, "
-                f"or pass --fetch-{flag} to download {url} there on purpose."
+                f"(expected sha256 {expected}). "
+                + (
+                    remedy
+                    or f"It is not downloaded automatically: "
+                    f"a build must not silently substitute today's upstream taxonomy for the "
+                    f"pinned one. Put the snapshot at that path, name another with --{flag}, "
+                    f"or pass --fetch-{flag} to download {url} there on purpose."
+                )
             )
         path.parent.mkdir(parents=True, exist_ok=True)
         if log:
@@ -286,10 +293,13 @@ def resolve_taxonomy(
             raise TaxonomySnapshotError(
                 f"{what} snapshot {path} is not the pinned one: "
                 f"expected sha256 {expected_sha256}, found {actual}. "
-                f"{depends} is a function of this file, so a build against it "
-                f"would not be comparable to the pinned ones. Restore the pinned snapshot, "
-                f"update {pin_name} in a commit if the pin is meant to move, "
-                f"or pass --allow-unpinned-{flag} to build against this file knowingly."
+                + (
+                    remedy
+                    or f"{depends} is a function of this file, so a build against it "
+                    f"would not be comparable to the pinned ones. Restore the pinned snapshot, "
+                    f"update {pin_name} in a commit if the pin is meant to move, "
+                    f"or pass --allow-unpinned-{flag} to build against this file knowingly."
+                )
             )
         if log:
             log(f"{what.capitalize()} {path} matches the pinned sha256 {expected_sha256}.")

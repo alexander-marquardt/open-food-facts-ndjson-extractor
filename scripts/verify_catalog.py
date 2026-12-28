@@ -4,7 +4,23 @@
 The extractor's own report records what the *run* believed it emitted. This
 script re-derives the same properties from the **artifact on disk**, so a claim
 about a catalog does not rest on the code that wrote it. It reads only the
-NDJSON and the pinned taxonomy file; it never contacts a cluster.
+NDJSON, the pinned taxonomy file and, when named, the build manifest; it never
+contacts a cluster.
+
+Which taxonomy it accepts (#65)
+-------------------------------
+
+Every check below compares the catalog with the ``--taxonomy`` file, so a drifted
+file makes each answer about the wrong snapshot, and a clean one the most
+misleading. The file's sha256 is therefore checked first, by the extractor's own
+``resolve_taxonomy``, and a mismatch exits 2 naming both digests:
+
+* with ``--manifest``, against the ``taxonomy.sha256`` that build recorded;
+* without it, against ``PINNED_TAXONOMY_SHA256``. This is the usual case while
+  building, because ``build_manifest.py`` reads this script's output and so the
+  manifest does not exist yet;
+* ``--allow-unpinned-taxonomy`` accepts any file, and the JSON's
+  ``taxonomy_pin`` says that it did.
 
 What it checks, per catalog:
 
@@ -74,15 +90,16 @@ Exit status:
     0   the catalog passes every gate (within any tolerance named on the command
         line)
     1   the catalog fails a gate
-    2   the verification could not be carried out — a file is missing, or a line
-        of the NDJSON is not a JSON object. No verdict was reached, which is a
-        different thing from a verdict of "bad", and previously both exited 1.
+    2   the verification could not be carried out — a file is missing, the
+        taxonomy is not the pinned one, or a line of the NDJSON is not a JSON
+        object. No verdict was reached, which is a different thing from a verdict
+        of "bad", and previously both exited 1.
 
 Usage:
     python scripts/verify_catalog.py \\
         --ndjson data/products/off_en_v14.ndjson \\
         --taxonomy data/json_source/categories.json \\
-        --lang en [--json out.json]
+        --lang en [--manifest build_manifest.json] [--json out.json]
 
 stdout is the JSON result and nothing else — the build workflow captures it to a
 file. The human-readable summary, including the tolerance in force and any
@@ -105,9 +122,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from off_demo_extract.brands import LEGAL_FORMS  # noqa: E402
 from off_demo_extract.taxonomy import (  # noqa: E402
     PATH_SEPARATOR,
+    PINNED_TAXONOMY_SHA256,
+    TaxonomySnapshotError,
     display_label,
     global_roots,
     load_taxonomy,
+    resolve_taxonomy,
+    taxonomy_sha256,
 )
 
 MAX_EXAMPLES = 5
@@ -231,6 +252,57 @@ def _chain_segments(path: List[str]) -> List[str]:
             segments.append(tail)
         previous = element
     return segments
+
+
+def manifest_taxonomy_sha256(manifest_path: Path) -> str:
+    """The ``taxonomy.sha256`` a build manifest records, or raise.
+
+    A manifest without one is refused: ``resolve_taxonomy`` reads an empty digest
+    as "not pinned", so passing it on would skip the check that was asked for.
+    """
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CatalogError(f"cannot read the manifest {manifest_path}: {exc}") from exc
+    taxonomy = manifest.get("taxonomy") if isinstance(manifest, dict) else None
+    digest = taxonomy.get("sha256") if isinstance(taxonomy, dict) else None
+    if not isinstance(digest, str) or not digest:
+        raise CatalogError(
+            f"the manifest {manifest_path} records no taxonomy.sha256, so it cannot say "
+            "which taxonomy the catalog was built from"
+        )
+    return digest
+
+
+def pin_taxonomy(
+    taxonomy_path: Path, manifest_path: Optional[Path], allow_unpinned: bool
+) -> Dict[str, str]:
+    """Refuse a taxonomy the catalog was not built from; return what was checked."""
+    expected: Optional[str] = PINNED_TAXONOMY_SHA256
+    pin = "PINNED_TAXONOMY_SHA256"
+    if manifest_path is not None:
+        expected = manifest_taxonomy_sha256(manifest_path)
+        pin = f"taxonomy.sha256 of {manifest_path}"
+    elif allow_unpinned:
+        expected = None
+        pin = "none (--allow-unpinned-taxonomy)"
+    try:
+        resolve_taxonomy(
+            taxonomy_path,
+            expected_sha256=expected,
+            log=lambda message: print(message, file=sys.stderr),
+            remedy=(
+                f"The expected digest is {pin}. A catalog can only be judged against the "
+                "taxonomy it was built from: name that file with --taxonomy, name the "
+                "build's own manifest with --manifest, or pass --allow-unpinned-taxonomy "
+                "to use this file knowingly."
+            ),
+        )
+        return {"taxonomy_sha256": taxonomy_sha256(taxonomy_path), "taxonomy_pin": pin}
+    except TaxonomySnapshotError as exc:
+        raise CatalogError(str(exc)) from exc
+    except OSError as exc:
+        raise CatalogError(f"cannot read the taxonomy snapshot {taxonomy_path}: {exc}") from exc
 
 
 def verify(ndjson: Path, taxonomy_path: Path, lang: str) -> Dict[str, Any]:
@@ -558,6 +630,21 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     )
     parser.add_argument("--ndjson", type=Path, required=True)
     parser.add_argument("--taxonomy", type=Path, required=True)
+    pin = parser.add_mutually_exclusive_group()
+    pin.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help=(
+            "the build manifest of this catalog; --taxonomy must match its taxonomy.sha256 "
+            "(default: the snapshot pinned in off_demo_extract.taxonomy)"
+        ),
+    )
+    pin.add_argument(
+        "--allow-unpinned-taxonomy",
+        action="store_true",
+        help="verify against the --taxonomy file whatever its sha256; the JSON records it",
+    )
     parser.add_argument("--lang", default="en")
     parser.add_argument("--json", type=Path, default=None, help="also write the result here")
     allowance = parser.add_mutually_exclusive_group()
@@ -598,7 +685,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         parser.error(problem)
 
     try:
-        result = verify(args.ndjson, args.taxonomy, args.lang)
+        pinned = pin_taxonomy(args.taxonomy, args.manifest, args.allow_unpinned_taxonomy)
+        result = {**verify(args.ndjson, args.taxonomy, args.lang), **pinned}
     except CatalogError as exc:
         print(f"verify_catalog: {exc}", file=sys.stderr)
         return EXIT_OPERATIONAL
