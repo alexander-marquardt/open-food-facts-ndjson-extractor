@@ -46,10 +46,12 @@ What this module covers
   and compared exactly.
 * **Shape** — the document's top-level field set, ``attrs`` value types (``str``
   or list of ``str``, never a joined string; see ``test_attrs_list_shape.py``),
-  ``attr_keys`` equal to the sorted ``attrs`` keys, ``category_path`` as a single
-  cumulative root-to-leaf chain, ``taxonomy_tags[0]`` equal to
-  ``attrs["Category"]``, and every path segment present in ``taxonomy_tags`` so
-  the two fields join on string as the schema table promises.
+  ``attr_keys`` equal to the sorted ``attrs`` keys, ``category_path_primary`` as a
+  single cumulative root-to-leaf chain, ``category_path`` as a prefix-closed union
+  that leads with it, ``taxonomy_tags[0]`` equal to ``attrs["Category"]``, and
+  every primary segment present in ``taxonomy_tags`` so the two fields join on
+  string. The tracked sample lacks ``category_path_primary`` until it is
+  regenerated; see ``AWAITING_REGENERATION``.
 * **The promoted per-fact fields** — ``labels``, ``allergens``, ``countries``,
   ``ingredients_analysis``, ``nutri_score``, ``eco_score`` and ``nova_group`` are
   re-derived from the record's own ``attrs`` through ``promoted_attr_fields`` and
@@ -106,8 +108,10 @@ assertion about itself.
 
 from __future__ import annotations
 
+import copy
 import json
 import shlex
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Mapping
 
@@ -124,8 +128,13 @@ from off_demo_extract.extract import (
     promoted_attr_fields,
 )
 from off_demo_extract.pricing import estimate_price, load_pricing_config
+from test_multi_address import DIAMOND, _product, _run_extract
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+from verify_catalog import _chain_segments, _union_segments  # noqa: E402
+
 SAMPLE = REPO_ROOT / "data" / "sample-data" / "clean_products.ndjson"
 PRICING_CONFIG = REPO_ROOT / "config" / "pricing_buckets.json"
 README = REPO_ROOT / "README.md"
@@ -145,10 +154,18 @@ TOP_LEVEL_FIELDS: Dict[str, Any] = {
     "currency": str,
     "taxonomy_tags": list,
     "category_path": list,
+    "category_path_primary": list,
     "attrs": dict,
     "attr_keys": list,
     "dietary_restrictions": list,
 }
+
+# The one departure the tracked sample is known to have: it predates
+# ``category_path_primary``, and regenerating it needs the dump (#69). Only this
+# exact violation is excused, only for the tracked file, and
+# :func:`test_the_excused_violation_is_still_in_every_tracked_record` fails as
+# soon as a regeneration makes it untrue, so the excuse cannot outlive its cause.
+AWAITING_REGENERATION = "top-level field 'category_path_primary' is absent"
 
 # The per-fact fields promoted out of ``attrs``. Optional by construction: each
 # one is written only for a product whose ``attrs`` carries the source key, so
@@ -170,6 +187,11 @@ def _load_sample() -> List[Dict[str, Any]]:
     records = [json.loads(line) for line in text.splitlines() if line.strip()]
     assert records, f"{SAMPLE} holds no records; every check below would be vacuous"
     return records
+
+
+def _unexcused(violations: List[str]) -> List[str]:
+    """Drop the one violation the tracked sample is known to have (#69)."""
+    return [violation for violation in violations if violation != AWAITING_REGENERATION]
 
 
 def _load_stale() -> List[Dict[str, Any]]:
@@ -315,24 +337,36 @@ def _shape_violations(record: Mapping[str, Any]) -> List[str]:
         )
 
     path = record.get("category_path")
+    primary = record.get("category_path_primary")
     if isinstance(path, list):
         if not path:
             violations.append("category_path is empty; the default gate drops such products")
-        for i in range(1, len(path)):
-            prefix = f"{path[i - 1]}/"
-            if not path[i].startswith(prefix) or "/" in path[i][len(prefix):]:
-                violations.append(
-                    f"category_path is not one cumulative chain: {path[i]!r} does not extend "
-                    f"{path[i - 1]!r} by exactly one segment"
-                )
-        if isinstance(tags, list):
-            segments = {entry.split("/")[-1] for entry in path if isinstance(entry, str)}
-            unjoinable = sorted(segments - set(tags))
-            if unjoinable:
-                violations.append(
-                    f"category_path segments absent from taxonomy_tags, so the two do not "
-                    f"join on string: {unjoinable}"
-                )
+        try:
+            _union_segments(path)
+        except ValueError as exc:
+            violations.append(f"category_path is not a prefix-closed union: {exc}")
+    if isinstance(primary, list):
+        if not primary:
+            violations.append("category_path_primary is empty; a record carries both or neither")
+        try:
+            _chain_segments(primary)
+        except ValueError as exc:
+            violations.append(f"category_path_primary is not one cumulative chain: {exc}")
+        if isinstance(path, list) and path[: len(primary)] != primary:
+            violations.append("category_path does not lead with category_path_primary")
+
+    # Only the primary chain has reserved slots in the capped flat list, so an
+    # alternate address may name a segment the cap left out. A record with no
+    # primary is one of the single-chain era, whose whole path was the primary.
+    chain = primary if isinstance(primary, list) else path
+    if isinstance(chain, list) and isinstance(tags, list):
+        segments = {entry.split("/")[-1] for entry in chain if isinstance(entry, str)}
+        unjoinable = sorted(segments - set(tags))
+        if unjoinable:
+            violations.append(
+                f"primary address segments absent from taxonomy_tags, so the two do not "
+                f"join on string: {unjoinable}"
+            )
 
     return violations
 
@@ -447,11 +481,24 @@ def test_the_sample_has_the_shape_a_current_run_emits() -> None:
     failures = {
         record.get("id"): violations
         for record in _load_sample()
-        if (violations := _shape_violations(record))
+        if (violations := _unexcused(_shape_violations(record)))
     }
     assert not failures, (
         "the tracked sample's shape is not the shape a current run emits:\n"
         + json.dumps(failures, indent=2)
+    )
+
+
+def test_the_excused_violation_is_still_in_every_tracked_record() -> None:
+    """Fails when the sample is regenerated, so the excuse is deleted with it."""
+    regenerated = [
+        record["id"]
+        for record in _load_sample()
+        if AWAITING_REGENERATION not in _shape_violations(record)
+    ]
+    assert not regenerated, (
+        f"these tracked records now carry category_path_primary: {regenerated}. Delete "
+        "AWAITING_REGENERATION, _unexcused and this test; the gate then holds in full."
     )
 
 
@@ -584,5 +631,98 @@ def test_stale_sample_fails_the_shape_arm() -> None:
 )
 def test_each_arm_clears_the_current_sample_and_rejects_the_stale_one(arm) -> None:
     """Both directions, per arm, in one place: green on current, red on stale."""
-    assert not [violation for record in _load_sample() for violation in arm(record)]
-    assert all(arm(record) for record in _load_stale())
+    assert not [
+        violation for record in _load_sample() for violation in _unexcused(arm(record))
+    ]
+    assert all(_unexcused(arm(record)) for record in _load_stale())
+
+
+# ----------------------------
+# A current run's record, and near misses of it
+# ----------------------------
+
+
+@pytest.fixture(scope="module")
+def multi_address_record(tmp_path_factory) -> Dict[str, Any]:
+    """One record the real extractor writes for a product at several addresses.
+
+    Run rather than typed in: a hand-written record would only restate what this
+    module already believes the shape to be, which is how the gate came to reject
+    correct output (#69).
+    """
+    records, _report = _run_extract(
+        tmp_path_factory.mktemp("multi-address"),
+        DIAMOND,
+        # Every ancestor beside the leaf, as Open Food Facts writes categories_tags.
+        [_product("0050428476284", list(DIAMOND))],
+    )
+    (record,) = records
+    assert len(record["category_path"]) > len(record["category_path_primary"]), (
+        "the product must sit at more than one address, or the union is never exercised"
+    )
+    return record
+
+
+def test_the_shape_arm_accepts_what_a_multi_address_run_writes(multi_address_record) -> None:
+    assert _shape_violations(multi_address_record) == []
+
+
+def test_the_shape_arm_rejects_a_record_without_its_primary_address(multi_address_record) -> None:
+    record = dict(multi_address_record)
+    del record["category_path_primary"]
+    assert _shape_violations(record) == ["top-level field 'category_path_primary' is absent"]
+
+
+def test_the_shape_arm_accepts_an_alternate_segment_missing_from_the_tags(
+    multi_address_record,
+) -> None:
+    """The flat tag list is capped, so only the primary chain must appear in it."""
+    record = dict(multi_address_record)
+    primary = {node.split("/")[-1] for node in record["category_path_primary"]}
+    alternates = {node.split("/")[-1] for node in record["category_path"]} - primary
+    assert "Spreads" in alternates and "Spreads" in record["taxonomy_tags"]
+    record["taxonomy_tags"] = [tag for tag in record["taxonomy_tags"] if tag != "Spreads"]
+    assert _shape_violations(record) == []
+
+
+def _repeat_an_address(record: Dict[str, Any]) -> None:
+    record["category_path"] = record["category_path"] + record["category_path"][-1:]
+
+
+def _orphan_an_alternate(record: Dict[str, Any]) -> None:
+    record["category_path"] = record["category_path"] + ["Nowhere/Peanut butters"]
+
+
+def _lead_with_an_alternate(record: Dict[str, Any]) -> None:
+    path, size = record["category_path"], len(record["category_path_primary"])
+    record["category_path"] = path[size:] + path[:size]
+
+
+def _break_the_primary_chain(record: Dict[str, Any]) -> None:
+    del record["category_path_primary"][1]
+
+
+def _empty_the_primary(record: Dict[str, Any]) -> None:
+    record["category_path_primary"] = []
+
+
+def _untag_a_primary_segment(record: Dict[str, Any]) -> None:
+    record["taxonomy_tags"].remove(record["category_path_primary"][-1].split("/")[-1])
+
+
+@pytest.mark.parametrize(
+    ("damage", "expected"),
+    [
+        (_repeat_an_address, "category_path is not a prefix-closed union"),
+        (_orphan_an_alternate, "category_path is not a prefix-closed union"),
+        (_lead_with_an_alternate, "category_path does not lead with category_path_primary"),
+        (_break_the_primary_chain, "category_path_primary is not one cumulative chain"),
+        (_empty_the_primary, "category_path_primary is empty"),
+        (_untag_a_primary_segment, "primary address segments absent from taxonomy_tags"),
+    ],
+)
+def test_the_shape_arm_rejects_a_broken_address(multi_address_record, damage, expected) -> None:
+    record = copy.deepcopy(multi_address_record)
+    damage(record)
+    violations = _shape_violations(record)
+    assert any(violation.startswith(expected) for violation in violations), violations

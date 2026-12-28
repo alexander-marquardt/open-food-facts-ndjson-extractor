@@ -1159,6 +1159,13 @@ current code would produce for it, and fails when the two disagree. It reads onl
 the sample, `config/pricing_buckets.json` and the extractor's own functions, so
 it runs in CI with no dump and no taxonomy snapshot. It covers the pricing and
 margin chain end to end, the document's shape, and the rendered description tail.
+The shape includes the two category fields: `category_path_primary` is one chain,
+and `category_path` is a prefix-closed union that starts with it.
+
+The tracked sample was generated before `category_path_primary` existed, so its
+records lack that field and hold only the primary address in `category_path`. The
+test module excuses that one absence by name, and fails once a regenerated sample
+carries the field, so the exception is removed along with its cause.
 
 It cannot cover the fields that can only be re-derived from the raw dump or the
 taxonomy — titles, brands, image URLs, ingredient text, nutrition values, and the
