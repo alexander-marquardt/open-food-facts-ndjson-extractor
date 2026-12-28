@@ -1232,6 +1232,8 @@ ecommerce-open-food-facts/
 │   ├── reindex_v7_to_v8.py  # Copies an index to a new generation without
 │   │                        #   re-embedding, and reports success only for a
 │   │                        #   copy it has polled to completion and counted
+│   ├── check_commit_attribution.py  # The commit-msg hook: refuses a message that
+│   │                                #   credits an AI tool
 │   └── tolerance.py       # The one --allow-… rule the three gating scripts
 │                          #   share: a fraction is floored, never rounded
 ├── builds/                # Per-build manifests, reports and verification notes
@@ -1242,6 +1244,7 @@ ecommerce-open-food-facts/
 │   ├── test_canonical_parents.py       # Canonical parent map and its tie-break
 │   ├── test_category_addressing.py     # One primary address per category, prefix-closed union
 │   ├── test_category_path_gate.py      # End-to-end tests for the category_path gate
+│   ├── test_commit_attribution_hook.py  # A commit crediting an AI tool is refused
 │   ├── test_index_verification.py      # Index-vs-manifest checks, on captured ES envelopes
 │   ├── test_multi_address.py           # The DAG shapes: divergence, diamond, nested
 │   │                                   #   diamond, and the second leaf a product holds
@@ -1265,6 +1268,19 @@ uv run --with pytest python -m pytest tests/ -v
 
 Each test file is also runnable on its own (`python tests/test_taxonomy.py`).
 CI runs the same suite on every push and pull request.
+
+### Commit hooks
+
+Install the hooks once per clone, with [pre-commit](https://pre-commit.com):
+
+```bash
+pre-commit install
+```
+
+A commit whose message credits an AI tool, such as an AI co-author trailer, is
+then refused, and the message names the line to remove. CI does not check this,
+so a clone without the hooks is not covered. To run the tests before each push
+as well, add `pre-commit install --hook-type pre-push`.
 
 ## Quickstart (uv)
 

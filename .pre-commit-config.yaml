@@ -1,5 +1,8 @@
 # The repo's hook set (issue #73): agentops' pick draws an issue of a repo only when its default branch carries one.
-# It runs the same suite as the `pytest` check in .github/workflows/tests.yml, before each push.
+# `pytest` runs the same suite as the `pytest` check in .github/workflows/tests.yml, before each push.
+# `no-ai-attribution` refuses a commit whose message credits an AI tool (issue #70).
+# A plain `pre-commit install` writes the hook types listed here and no others; `pytest` needs `--hook-type pre-push`.
+default_install_hook_types: [pre-commit, commit-msg]
 repos:
   - repo: local
     hooks:
@@ -11,3 +14,8 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push]
+      - id: no-ai-attribution
+        name: no AI attribution in the commit message
+        entry: python3 scripts/check_commit_attribution.py
+        language: system
+        stages: [commit-msg]
