@@ -271,6 +271,10 @@ python scripts/build_manifest.py \
     --out builds/2026-08-03/build_manifest.json
 ```
 
+The last command is the one this build ran, at its own commit. Since #31 the
+script takes no `--dump` or `--taxonomy`: it reads both identities from the
+extractor reports, and refuses this build's reports, which predate them.
+
 `--require-category-path` is on by default and was not overridden. `--taxonomy`
 is passed explicitly so the run cannot silently download a newer snapshot than
 the one it records.

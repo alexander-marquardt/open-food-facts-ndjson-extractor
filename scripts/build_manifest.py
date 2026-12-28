@@ -8,15 +8,15 @@ repository would build today is only discoverable by hand. This script writes a
 manifest that pins all three by checksum, alongside the counts each locale run
 produced, so drift is a diff rather than an archaeology exercise.
 
-It reads the extractor's own per-locale report and (optionally) the artifact-side
-output of ``scripts/verify_catalog.py``; it computes checksums itself rather than
-accepting them as arguments, so the manifest cannot claim a digest nobody ran.
-It never contacts a cluster.
+It collates; it does not re-derive. The identity of the inputs comes from the
+``inputs`` block of each locale's extractor report, which was recorded by the run
+that read them, so the manifest cannot name a dump that merely sits at the same
+path today. Reports that disagree about an input, or that do not identify one
+(a report older than the block, or a dump read from a pipe), stop it. The only
+files it hashes are the finished catalogs. It never contacts a cluster.
 
 Usage:
     python scripts/build_manifest.py \\
-        --dump data/json_source/openfoodfacts-products.jsonl.gz \\
-        --taxonomy data/json_source/categories.json \\
         --locale en:report_en.json:verify_en.json:off_en.ndjson \\
         --locale fr:report_fr.json:verify_fr.json:off_fr.ndjson \\
         --out builds/2026-08-03/build_manifest.json
@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import hashlib
 import json
 import subprocess
 import sys
@@ -35,33 +34,11 @@ from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from off_demo_extract.taxonomy import global_roots, load_taxonomy  # noqa: E402
+from off_demo_extract.identity import file_identity  # noqa: E402
 
-CHUNK = 1 << 22
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(CHUNK), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _utc(timestamp: float) -> str:
-    return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def file_identity(path: Path, *, digest: bool = True) -> Dict[str, Any]:
-    stat = path.stat()
-    identity: Dict[str, Any] = {
-        "name": path.name,
-        "bytes": stat.st_size,
-        "modified_utc": _utc(stat.st_mtime),
-    }
-    if digest:
-        identity["sha256"] = sha256(path)
-    return identity
+# The inputs a build is pinned by, and whether a run can do without one: a run
+# with no countries taxonomy beside its categories one still builds a catalog.
+INPUTS = {"dump": True, "taxonomy": True, "pricing_config": True, "countries_taxonomy": False}
 
 
 def git_identity(repo: Path) -> Dict[str, Any]:
@@ -94,10 +71,39 @@ def _load(path: Optional[Path]) -> Optional[Dict[str, Any]]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def locale_entry(spec: str) -> Dict[str, Any]:
+def shared_inputs(specs: List[str]) -> Dict[str, Any]:
+    """The one set of inputs every locale's report names, or a refusal.
+
+    Compared by sha256 alone: a copy of the same file under another name or
+    mtime is the same input.
+    """
+    reports = [(parts[0], _load(Path(parts[1])) or {}) for parts in map(_split_spec, specs)]
+    shared: Dict[str, Any] = {}
+    for name, required in INPUTS.items():
+        found = [(lang, (report.get("inputs") or {}).get(name)) for lang, report in reports]
+        digests = [(lang, (identity or {}).get("sha256")) for lang, identity in found]
+        for lang, digest in digests:
+            if required and not digest:
+                raise SystemExit(
+                    f"the {lang} report records no sha256 for {name}, so this build cannot be "
+                    "pinned; re-run the extractor on a regular file to get a report that does"
+                )
+        if len({digest for _, digest in digests}) > 1:
+            named = ", ".join(f"{lang}={digest or 'not read'}" for lang, digest in digests)
+            raise SystemExit(f"the locale reports disagree about {name}: {named}")
+        shared[name] = found[0][1]
+    return shared
+
+
+def _split_spec(spec: str) -> List[str]:
     parts = spec.split(":")
     if len(parts) < 2:
         raise SystemExit(f"--locale needs at least lang:report, got {spec!r}")
+    return parts
+
+
+def locale_entry(spec: str) -> Dict[str, Any]:
+    parts = _split_spec(spec)
     lang = parts[0]
     report = _load(Path(parts[1])) or {}
     verify = _load(Path(parts[2])) if len(parts) > 2 and parts[2] else None
@@ -107,7 +113,7 @@ def locale_entry(spec: str) -> Dict[str, Any]:
     curation = report.get("category_tag_curation", {})
     entry: Dict[str, Any] = {
         "lang": lang,
-        "catalog": file_identity(catalog, digest=True) if catalog else None,
+        "catalog": file_identity(catalog) if catalog else None,
         "elapsed_seconds": report.get("elapsed_seconds"),
         "counters": counters,
         # The three properties the rebuild exists to establish, kept at the top
@@ -140,8 +146,6 @@ def locale_entry(spec: str) -> Dict[str, Any]:
 def main(argv: Optional[List[str]] = None) -> int:
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dump", type=Path, required=True)
-    parser.add_argument("--taxonomy", type=Path, required=True)
     parser.add_argument(
         "--dump-source",
         default="https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz",
@@ -150,7 +154,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--locale",
         action="append",
-        default=[],
+        required=True,
         metavar="LANG:REPORT[:VERIFY[:CATALOG]]",
         help="repeatable; one per locale built in this run",
     )
@@ -158,17 +162,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    taxonomy = load_taxonomy(args.taxonomy)
+    inputs = shared_inputs(args.locale)
     manifest = {
         "schema": "off-catalog-build-manifest/1",
         "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "extractor": git_identity(repo),
-        "dump": {**file_identity(args.dump), "source": args.dump_source},
-        "taxonomy": {
-            **file_identity(args.taxonomy),
-            "nodes": len(taxonomy),
-            "global_roots": len(global_roots(taxonomy)),
-        },
+        **inputs,
+        "dump": {**inputs["dump"], "source": args.dump_source},
         "locales": [locale_entry(spec) for spec in args.locale],
     }
     if args.note:
