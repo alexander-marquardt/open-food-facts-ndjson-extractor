@@ -124,6 +124,7 @@ from off_demo_extract.extract import (
     promoted_attr_fields,
 )
 from off_demo_extract.pricing import estimate_price, load_pricing_config
+from test_multi_address import DIAMOND, _product, _run_extract
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = REPO_ROOT / "data" / "sample-data" / "clean_products.ndjson"
@@ -586,3 +587,39 @@ def test_each_arm_clears_the_current_sample_and_rejects_the_stale_one(arm) -> No
     """Both directions, per arm, in one place: green on current, red on stale."""
     assert not [violation for record in _load_sample() for violation in arm(record)]
     assert all(arm(record) for record in _load_stale())
+
+
+# ----------------------------
+# A current run's record, and near misses of it
+# ----------------------------
+
+
+@pytest.fixture(scope="module")
+def multi_address_record(tmp_path_factory) -> Dict[str, Any]:
+    """One record the real extractor writes for a product at several addresses.
+
+    Run rather than typed in: a hand-written record would only restate what this
+    module already believes the shape to be, which is how the gate came to reject
+    correct output (#69).
+    """
+    records, _report = _run_extract(
+        tmp_path_factory.mktemp("multi-address"),
+        DIAMOND,
+        # Every ancestor beside the leaf, as Open Food Facts writes categories_tags.
+        [_product("0050428476284", list(DIAMOND))],
+    )
+    (record,) = records
+    assert len(record["category_path"]) > len(record["category_path_primary"]), (
+        "the product must sit at more than one address, or the union is never exercised"
+    )
+    return record
+
+
+def test_the_shape_arm_accepts_what_a_multi_address_run_writes(multi_address_record) -> None:
+    assert _shape_violations(multi_address_record) == []
+
+
+def test_the_shape_arm_rejects_a_record_without_its_primary_address(multi_address_record) -> None:
+    record = dict(multi_address_record)
+    del record["category_path_primary"]
+    assert _shape_violations(record) == ["top-level field 'category_path_primary' is absent"]
