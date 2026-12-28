@@ -673,6 +673,18 @@ def test_the_shape_arm_rejects_a_record_without_its_primary_address(multi_addres
     assert _shape_violations(record) == ["top-level field 'category_path_primary' is absent"]
 
 
+def test_the_shape_arm_accepts_an_alternate_segment_missing_from_the_tags(
+    multi_address_record,
+) -> None:
+    """The flat tag list is capped, so only the primary chain must appear in it."""
+    record = dict(multi_address_record)
+    primary = {node.split("/")[-1] for node in record["category_path_primary"]}
+    alternates = {node.split("/")[-1] for node in record["category_path"]} - primary
+    assert "Spreads" in alternates and "Spreads" in record["taxonomy_tags"]
+    record["taxonomy_tags"] = [tag for tag in record["taxonomy_tags"] if tag != "Spreads"]
+    assert _shape_violations(record) == []
+
+
 def _repeat_an_address(record: Dict[str, Any]) -> None:
     record["category_path"] = record["category_path"] + record["category_path"][-1:]
 
