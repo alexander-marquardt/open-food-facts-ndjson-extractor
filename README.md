@@ -894,9 +894,11 @@ python scripts/build_manifest.py \
 ```
 
 It writes nothing and exits non-zero when two locales' reports carry different
-digests for the same input, or when a report has no digest for the dump, the
-taxonomy or the pricing config. Reports written before the `inputs` block existed
-are refused for that reason; re-run the extractor to pin such a build.
+digests for the same input, when a report has no digest for the dump, the pricing
+config or a taxonomy it read, or when a catalog named in `--locale` is not a
+regular file. Reports written before the `inputs` block existed are refused for
+that reason; re-run the extractor to pin such a build. A `--no-taxonomy` build is
+pinned with `"taxonomy": null`, as long as every locale was built that way.
 
 ### Checking the catalog on disk
 

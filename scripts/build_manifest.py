@@ -36,9 +36,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from off_demo_extract.identity import file_identity  # noqa: E402
 
-# The inputs a build is pinned by, and whether a run can do without one: a run
-# with no countries taxonomy beside its categories one still builds a catalog.
-INPUTS = {"dump": True, "taxonomy": True, "pricing_config": True, "countries_taxonomy": False}
+# The inputs a build is pinned by, and whether every run reads one. A run with
+# --no-taxonomy reads neither taxonomy, and one with no countries taxonomy beside
+# its categories one still builds a catalog; their reports say so with a null.
+INPUTS = {"dump": True, "taxonomy": False, "pricing_config": True, "countries_taxonomy": False}
 
 
 def git_identity(repo: Path) -> Dict[str, Any]:
@@ -75,15 +76,16 @@ def shared_inputs(specs: List[str]) -> Dict[str, Any]:
     """The one set of inputs every locale's report names, or a refusal.
 
     Compared by sha256 alone: a copy of the same file under another name or
-    mtime is the same input.
+    mtime is the same input. An input that was read but has no digest is refused;
+    one the run did not read is null, and stays null in the manifest.
     """
     reports = [(parts[0], _load(Path(parts[1])) or {}) for parts in map(_split_spec, specs)]
     shared: Dict[str, Any] = {}
     for name, required in INPUTS.items():
         found = [(lang, (report.get("inputs") or {}).get(name)) for lang, report in reports]
         digests = [(lang, (identity or {}).get("sha256")) for lang, identity in found]
-        for lang, digest in digests:
-            if required and not digest:
+        for lang, identity in found:
+            if (required or identity) and not (identity or {}).get("sha256"):
                 raise SystemExit(
                     f"the {lang} report records no sha256 for {name}, so this build cannot be "
                     "pinned; re-run the extractor on a regular file to get a report that does"
@@ -102,6 +104,16 @@ def _split_spec(spec: str) -> List[str]:
     return parts
 
 
+def catalog_identity(lang: str, catalog: Path) -> Dict[str, Any]:
+    """The finished catalog's identity; the null one is for a piped dump only."""
+    identity = file_identity(catalog)
+    if identity["sha256"] is None:
+        raise SystemExit(
+            f"the {lang} catalog is not a regular file, so it cannot be pinned: {catalog}"
+        )
+    return identity
+
+
 def locale_entry(spec: str) -> Dict[str, Any]:
     parts = _split_spec(spec)
     lang = parts[0]
@@ -113,7 +125,7 @@ def locale_entry(spec: str) -> Dict[str, Any]:
     curation = report.get("category_tag_curation", {})
     entry: Dict[str, Any] = {
         "lang": lang,
-        "catalog": file_identity(catalog) if catalog else None,
+        "catalog": catalog_identity(lang, catalog) if catalog else None,
         "elapsed_seconds": report.get("elapsed_seconds"),
         "counters": counters,
         # The three properties the rebuild exists to establish, kept at the top
