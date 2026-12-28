@@ -73,3 +73,84 @@ def test_a_taxonomy_that_is_not_the_pinned_one_is_refused_naming_both_digests(in
     assert result is None, "a refused run must not print a verdict"
     assert PINNED_TAXONOMY_SHA256 in err
     assert TAXONOMY_SHA256 in err
+
+
+def test_the_pinned_taxonomy_proceeds_to_a_verdict(inputs, capsys, monkeypatch):
+    """Positive control for the refusal above: same inputs, matching pin."""
+    monkeypatch.setattr(verify_catalog, "PINNED_TAXONOMY_SHA256", TAXONOMY_SHA256)
+
+    status, result, _ = run(capsys, inputs)
+
+    assert status == 0
+    assert result["records"] == 1
+    assert result["taxonomy_sha256"] == TAXONOMY_SHA256
+    assert result["taxonomy_pin"] == "PINNED_TAXONOMY_SHA256"
+
+
+def test_a_taxonomy_that_disagrees_with_the_manifest_is_refused_naming_both_digests(
+    inputs, tmp_path, capsys, monkeypatch
+):
+    """The manifest wins over the constant, which here matches the file."""
+    monkeypatch.setattr(verify_catalog, "PINNED_TAXONOMY_SHA256", TAXONOMY_SHA256)
+    manifest = write_manifest(tmp_path, {"taxonomy": {"sha256": OTHER_SHA256}})
+
+    status, result, err = run(capsys, [*inputs, "--manifest", manifest])
+
+    assert status == 2
+    assert result is None
+    assert OTHER_SHA256 in err
+    assert TAXONOMY_SHA256 in err
+    assert "--fetch-taxonomy" not in err, "this script has no such flag to suggest"
+
+
+def test_a_taxonomy_that_matches_the_manifest_proceeds_to_a_verdict(inputs, tmp_path, capsys):
+    """Positive control: the file is not the constant's, and the manifest vouches for it."""
+    manifest = write_manifest(tmp_path, {"taxonomy": {"sha256": TAXONOMY_SHA256}})
+
+    status, result, _ = run(capsys, [*inputs, "--manifest", manifest])
+
+    assert status == 0
+    assert result["records"] == 1
+    assert manifest in result["taxonomy_pin"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [{}, {"taxonomy": None}, {"taxonomy": {"sha256": None}}, {"taxonomy": {"sha256": ""}}, []],
+)
+def test_a_manifest_that_pins_no_taxonomy_is_refused(inputs, tmp_path, capsys, content):
+    """An empty digest means "unpinned" to resolve_taxonomy, so it must not get there."""
+    status, result, err = run(
+        capsys, [*inputs, "--manifest", write_manifest(tmp_path, content)]
+    )
+
+    assert status == 2
+    assert result is None
+    assert "records no taxonomy.sha256" in err
+
+
+def test_an_unreadable_manifest_is_refused(inputs, tmp_path, capsys):
+    status, result, err = run(capsys, [*inputs, "--manifest", str(tmp_path / "absent.json")])
+
+    assert status == 2
+    assert result is None
+    assert "cannot read the manifest" in err
+
+
+def test_allow_unpinned_taxonomy_accepts_any_file_and_records_it(inputs, capsys):
+    status, result, _ = run(capsys, [*inputs, "--allow-unpinned-taxonomy"])
+
+    assert status == 0
+    assert result["taxonomy_sha256"] == TAXONOMY_SHA256
+    assert "--allow-unpinned-taxonomy" in result["taxonomy_pin"]
+
+
+def test_a_missing_taxonomy_does_not_suggest_a_flag_this_script_lacks(tmp_path, inputs, capsys):
+    absent = tmp_path / "absent.json"
+
+    status, result, err = run(capsys, [*inputs[:2], "--taxonomy", str(absent)])
+
+    assert status == 2
+    assert result is None
+    assert str(absent) in err
+    assert "--fetch-taxonomy" not in err

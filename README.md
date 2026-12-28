@@ -865,7 +865,7 @@ code that wrote it is not a check.
 
 | Stage | Script | Reads | Answers |
 | :--- | :--- | :--- | :--- |
-| Artifact | `scripts/verify_catalog.py` | the NDJSON + the taxonomy snapshot | is the file tree-shaped, anchored, and inside the snapshot's vocabulary? How many brand values does it hold, and how many are left unsplit? |
+| Artifact | `scripts/verify_catalog.py` | the NDJSON + the pinned taxonomy snapshot | is the file tree-shaped, anchored, and inside the snapshot's vocabulary? How many brand values does it hold, and how many are left unsplit? |
 | Identity | `scripts/build_manifest.py` | the run reports, the finished catalogs | what was this built *from*, by checksum? |
 | Index | `scripts/verify_index.py` | a live index + the manifest | does what got loaded match what was built? |
 
@@ -916,7 +916,17 @@ a file; the summary, the tolerance in force and any failure reason go to stderr.
 | :--- | :--- |
 | 0 | every property holds (within any tolerance named on the command line) |
 | 1 | the catalog fails a gate — every failing one is named in `failed` and on stderr |
-| 2 | the verification could not be carried out: a file is missing, or a line is not a JSON object |
+| 2 | the verification could not be carried out: a file is missing, the taxonomy is not the pinned one, or a line is not a JSON object |
+
+**The taxonomy has to be the one the catalog was built from.** Its sha256 is
+checked before anything else, by the same `resolve_taxonomy` the extractor uses,
+and a mismatch exits 2 naming both digests. The expected digest is
+`PINNED_TAXONOMY_SHA256`, or, with `--manifest builds/<date>/build_manifest.json`,
+the `taxonomy.sha256` that build recorded. Pass `--manifest` to re-check a
+finished build; while building there is no manifest yet, because
+`build_manifest.py` reads this script's output. `--allow-unpinned-taxonomy`
+accepts any file. The JSON records the digest used (`taxonomy_sha256`) and what it
+was held to (`taxonomy_pin`).
 
 **Every property it measures is fatal, at zero tolerance.** That is a change:
 `values_outside_pinned_snapshot` used to be measured and printed and then left
